@@ -91,7 +91,7 @@ export const updateUser = asyncHandler(async (req, res, next) => {
     const updatedUser = await User.findByIdAndUpdate(
         id,
         { userName, email, phone, address, role, status },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
     ).select('-password');
 
     if (!updatedUser) {
