@@ -31,6 +31,14 @@ const unavailable = (error, next) =>
         : 'The assistant could not answer right now. Try again in a moment', 503));
 };
 
+// The call-limit middleware ends a runaway turn with its own English diagnostic as the last AI
+// message; the user gets a short apology in their language instead.
+const STOPPED_BY_LIMIT = /^(Model|Tool) call limits? exceeded/i;
+const limitReply = {
+    ar: 'معلش، ماقدرتش أوصل لإجابة المرة دي. ممكن توضح طلبك أكتر أو تجرب بحث أبسط؟',
+    en: "Sorry, I couldn't get to an answer this time. Could you rephrase or try a simpler search?",
+};
+
 // POST /agent/chat { threadId, message, language }
 export const chat = asyncHandler(async (req, res, next) =>
 {
@@ -38,9 +46,11 @@ export const chat = asyncHandler(async (req, res, next) =>
     try
     {
         const agent = await getAgent();
+        // recursionLimit counts graph steps, and every middleware hook is a step: it is only a
+        // backstop, set high enough that the model/tool call limits in agent.js stop a turn first.
         result = await agent.invoke(
             { messages: [{ role: 'user', content: req.body.message }] },
-            { configurable: { thread_id: threadKey(req) }, context: contextOf(req), recursionLimit: 30 },
+            { configurable: { thread_id: threadKey(req) }, context: contextOf(req), recursionLimit: 100 },
         );
     }
     catch (error)
@@ -54,7 +64,8 @@ export const chat = asyncHandler(async (req, res, next) =>
     while (start >= 0 && typeOf(messages[start]) !== 'human') start -= 1;
     const turn = messages.slice(start + 1);
     const attachments = turn.filter((m) => typeOf(m) === 'tool' && m.artifact).map((m) => m.artifact);
-    const reply = [...turn].reverse().map((m) => (typeOf(m) === 'ai' ? textOf(m).trim() : '')).find(Boolean) ?? '';
+    const lastText = [...turn].reverse().map((m) => (typeOf(m) === 'ai' ? textOf(m).trim() : '')).find(Boolean) ?? '';
+    const reply = STOPPED_BY_LIMIT.test(lastText) ? limitReply[contextOf(req).language] : lastText;
 
     res.status(200).json({ success: true, threadId: req.body.threadId, reply, attachments, listingDraft: result.listingDraft ?? {} });
 });
