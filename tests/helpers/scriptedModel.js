@@ -1,5 +1,6 @@
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { AIMessage } from '@langchain/core/messages';
+import { AIMessage, AIMessageChunk } from '@langchain/core/messages';
+import { ChatGenerationChunk } from '@langchain/core/outputs';
 
 // A chat model that plays a script instead of calling Gemini, so agent tests are deterministic and
 // free. Each step is an AIMessage-like object, or a function of the messages the model was shown
@@ -47,4 +48,34 @@ class ScriptedChatModel extends BaseChatModel
     }
 }
 
-export const scriptedModel = (script) => new ScriptedChatModel(script);
+// Streams like a real provider: text arrives word by word, tool calls as one tool-call chunk.
+class StreamingScriptedChatModel extends ScriptedChatModel
+{
+    // Like real integrations, report each chunk to the run manager: that is what LangGraph's
+    // "messages" stream mode listens to.
+    async *_streamResponseChunks(messages, _options, runManager)
+    {
+        const { generations: [{ message }] } = await this._generate(messages);
+        if (message.tool_calls?.length)
+        {
+            yield new ChatGenerationChunk({
+                text: '',
+                message: new AIMessageChunk({
+                    content: '',
+                    tool_call_chunks: message.tool_calls.map((call, index) =>
+                        ({ id: call.id, name: call.name, args: JSON.stringify(call.args), index, type: 'tool_call_chunk' })),
+                }),
+            });
+            return;
+        }
+        for (const word of textOf(message).split(/(?<= )/))
+        {
+            const chunk = new ChatGenerationChunk({ text: word, message: new AIMessageChunk({ content: word }) });
+            yield chunk;
+            await runManager?.handleLLMNewToken(word, undefined, undefined, undefined, undefined, { chunk });
+        }
+    }
+}
+
+export const scriptedModel = (script, { stream = false } = {}) =>
+    (stream ? new StreamingScriptedChatModel(script) : new ScriptedChatModel(script));

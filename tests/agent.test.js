@@ -1,12 +1,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import request from 'supertest';
-import mongoose from 'mongoose';
-import { MongoDBSaver } from '@langchain/langgraph-checkpoint-mongodb';
 import { getApp, API } from './helpers/app.js';
 import { makeUser, makeProperty, makePendingProperty, tokenFor, auth } from './helpers/factories.js';
-import { scriptedModel, toolCall, reply, lastToolText, textOf } from './helpers/scriptedModel.js';
-import { buildSaknlyAgent } from '../modules/agent/agent.js';
-import { createRetriever } from '../modules/agent/retriever.js';
+import { toolCall, reply, lastToolText, textOf } from './helpers/scriptedModel.js';
+import { newThread, setupAgentCheckpointer, useScript } from './helpers/agent.js';
 import { setAgentForTests } from '../modules/agent/runtime.js';
 import { resetAgentRateLimit } from '../modules/agent/agentRoutes.js';
 
@@ -14,16 +11,6 @@ import { resetAgentRateLimit } from '../modules/agent/agentRoutes.js';
 // checkpointer for memory, and a scripted model in place of Gemini.
 
 let app;
-let checkpointer;
-let threadSeq = 0;
-const newThread = () => `thread-${Date.now()}-${(threadSeq += 1)}`;
-
-const useScript = (script) =>
-{
-    const model = scriptedModel(script);
-    setAgentForTests(buildSaknlyAgent({ model, checkpointer, retriever: createRetriever(), summarize: false }));
-    return model;
-};
 
 const chat = (body, token) =>
 {
@@ -35,13 +22,7 @@ const chat = (body, token) =>
 beforeAll(async () =>
 {
     app = await getApp();
-    checkpointer = new MongoDBSaver({
-        client: mongoose.connection.getClient(),
-        dbName: mongoose.connection.db.databaseName,
-        checkpointCollectionName: 'agent_checkpoints',
-        checkpointWritesCollectionName: 'agent_checkpoint_writes',
-    });
-    await checkpointer.setup?.();
+    await setupAgentCheckpointer();
 });
 
 beforeEach(() => resetAgentRateLimit());
