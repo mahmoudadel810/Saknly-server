@@ -90,6 +90,7 @@ export const indexListing = async (propertyId) =>
     }
 
     const [vector] = await embedder.embedDocuments([text]);
+    assertVector(vector);
     await ListingEmbedding.updateOne(
         { property: p._id },
         { $set: { vector, textHash, model: embedder.model, ...fields } },
@@ -97,6 +98,13 @@ export const indexListing = async (propertyId) =>
     );
     return { status: 'indexed' };
 };
+
+// The LangChain Gemini client turns a failed batch (a bad key, a quota error) into empty vectors
+// instead of throwing, so an empty result is a failure, never something to store or rank by
+function assertVector(vector)
+{
+    if (!Array.isArray(vector) || vector.length === 0) throw new Error('The embedding model returned no vector');
+}
 
 /** Search filters on ListingEmbedding fields (the same names the agent's search tool uses). */
 const toFilter = ({ category, type, governorate, city, minPrice, maxPrice, minBedrooms } = {}) =>
@@ -145,6 +153,7 @@ export const semanticSearch = async ({ query, filters, k = 5, fields }) =>
     if (!embedder) return null;
 
     const queryVector = await embedder.embedQuery(query);
+    assertVector(queryVector);
     const filter = toFilter(filters);
     const hits = process.env.VECTOR_SEARCH === 'atlas'
         ? await atlasSearch(queryVector, filter, k)

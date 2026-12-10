@@ -129,6 +129,15 @@ describe('listing index', () =>
         expect(await ListingEmbedding.countDocuments()).toBe(0);
     });
 
+    it('stores nothing when the embedding model returns an empty vector', async () =>
+    {
+        embedder.embedDocuments.mockResolvedValueOnce([[]]);
+        const owner = await makeUser();
+        const p = await makeProperty(owner);
+        await expect(indexListing(p._id)).rejects.toThrow('no vector');
+        expect(await ListingEmbedding.countDocuments()).toBe(0);
+    });
+
     it('is a no-op without an embedding model', async () =>
     {
         setEmbedderForTests(null);
