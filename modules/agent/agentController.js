@@ -14,6 +14,12 @@ const contextOf = (req) => ({
     language: req.body?.language === 'en' ? 'en' : 'ar',
 });
 
+// recursionLimit counts graph steps, and every middleware hook is a step: it is only a backstop,
+// set high enough that the model/tool call limits in agent.js stop a turn first.
+const runConfig = (req) => ({ configurable: { thread_id: threadKey(req) }, context: contextOf(req), recursionLimit: 100 });
+
+const userMessage = (req) => ({ messages: [{ role: 'user', content: req.body.message }] });
+
 const textOf = (message) =>
     typeof message.content === 'string'
         ? message.content
@@ -21,14 +27,20 @@ const textOf = (message) =>
 
 const typeOf = (message) => message._getType?.() ?? message.type;
 
+/** Maps an agent failure to what the user is told, and the HTTP status. */
+const failureOf = (error) =>
+{
+    if (error instanceof PIIDetectionError) return { status: 400, message: 'Please don\'t share card numbers in the chat' };
+    logger.warn(`Agent failed: ${error.message}`);
+    return error instanceof AgentUnavailableError
+        ? { status: 503, message: 'The assistant is not available right now' }
+        : { status: 503, message: 'The assistant could not answer right now. Try again in a moment' };
+};
+
 const unavailable = (error, next) =>
 {
-    if (error instanceof PIIDetectionError)
-        return next(new AppError('Please don\'t share card numbers in the chat', 400));
-    logger.warn(`Agent failed: ${error.message}`);
-    return next(new AppError(error instanceof AgentUnavailableError
-        ? 'The assistant is not available right now'
-        : 'The assistant could not answer right now. Try again in a moment', 503));
+    const { status, message } = failureOf(error);
+    return next(new AppError(message, status));
 };
 
 // The call-limit middleware ends a runaway turn with its own English diagnostic as the last AI
@@ -39,35 +51,126 @@ const limitReply = {
     en: "Sorry, I couldn't get to an answer this time. Could you rephrase or try a simpler search?",
 };
 
-// POST /agent/chat { threadId, message, language }
-export const chat = asyncHandler(async (req, res, next) =>
+/** The response for one turn, from the thread's state after it: the reply, the cards, the draft. */
+const turnResult = (req, state) =>
 {
-    let result;
-    try
-    {
-        const agent = await getAgent();
-        // recursionLimit counts graph steps, and every middleware hook is a step: it is only a
-        // backstop, set high enough that the model/tool call limits in agent.js stop a turn first.
-        result = await agent.invoke(
-            { messages: [{ role: 'user', content: req.body.message }] },
-            { configurable: { thread_id: threadKey(req) }, context: contextOf(req), recursionLimit: 100 },
-        );
-    }
-    catch (error)
-    {
-        return unavailable(error, next);
-    }
-
     // This turn's messages: everything after the user's message just sent.
-    const messages = result.messages ?? [];
+    const messages = state.messages ?? [];
     let start = messages.length - 1;
     while (start >= 0 && typeOf(messages[start]) !== 'human') start -= 1;
     const turn = messages.slice(start + 1);
     const attachments = turn.filter((m) => typeOf(m) === 'tool' && m.artifact).map((m) => m.artifact);
     const lastText = [...turn].reverse().map((m) => (typeOf(m) === 'ai' ? textOf(m).trim() : '')).find(Boolean) ?? '';
     const reply = STOPPED_BY_LIMIT.test(lastText) ? limitReply[contextOf(req).language] : lastText;
+    return { success: true, threadId: req.body.threadId, reply, attachments, listingDraft: state.listingDraft ?? {} };
+};
 
-    res.status(200).json({ success: true, threadId: req.body.threadId, reply, attachments, listingDraft: result.listingDraft ?? {} });
+// POST /agent/chat { threadId, message, language }
+export const chat = asyncHandler(async (req, res, next) =>
+{
+    let state;
+    try
+    {
+        const agent = await getAgent();
+        state = await agent.invoke(userMessage(req), runConfig(req));
+    }
+    catch (error)
+    {
+        return unavailable(error, next);
+    }
+    res.status(200).json(turnResult(req, state));
+});
+
+const HEARTBEAT_MS = 15_000;
+// The graph node of LangChain createAgent that calls the model (middleware nodes are named after their hooks).
+const MODEL_NODE = 'model_request';
+const TOOLS_NODE = 'tools';
+
+/** The messages a graph node just added, whatever shape its update has (object, Command list). */
+const messagesIn = (update) =>
+    (Array.isArray(update) ? update : [update]).flatMap((u) => u?.messages ?? u?.update?.messages ?? []);
+
+/**
+ * POST /agent/chat/stream { threadId, message, language }: the same turn as /chat, as Server-Sent
+ * Events while it happens:
+ *   token       { text }                      reply text as the model writes it
+ *   tool        { name }                      the agent started a tool ("searching listings…")
+ *   attachment  { ...artifact }               a tool's cards (listings, prices, the draft)
+ *   done        { ...same body as /chat }     the final reply; replaces the streamed text
+ *   error       { status, message }
+ * Closing the connection stops the run, so an abandoned answer costs no more model calls.
+ */
+export const chatStream = asyncHandler(async (req, res) =>
+{
+    let agent;
+    try
+    {
+        agent = await getAgent();
+    }
+    catch (error)
+    {
+        const { status, message } = failureOf(error);
+        return res.status(status).json({ success: false, message });
+    }
+
+    res.status(200).set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        // no-transform keeps the compression middleware from buffering the stream
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+
+    const send = (event, data) =>
+    {
+        if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    const heartbeat = setInterval(() => !res.writableEnded && res.write(': keep-alive\n\n'), HEARTBEAT_MS);
+    const abort = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+
+    const config = runConfig(req);
+    const sentArtifacts = new Set();
+    try
+    {
+        const stream = await agent.stream(userMessage(req), { ...config, streamMode: ['messages', 'updates'], signal: abort.signal });
+        for await (const [mode, chunk] of stream)
+        {
+            if (mode === 'messages')
+            {
+                const [message, metadata] = chunk;
+                const text = metadata?.langgraph_node === MODEL_NODE && typeOf(message) !== 'tool' ? textOf(message) : '';
+                if (text) send('token', { text });
+                continue;
+            }
+            for (const [node, update] of Object.entries(chunk))
+            {
+                // Middleware nodes re-emit the message list in their updates: read tool calls from
+                // the model node and results from the tools node only, each once.
+                for (const message of messagesIn(update))
+                {
+                    if (node === MODEL_NODE) for (const call of message.tool_calls ?? []) send('tool', { name: call.name });
+                    if (node === TOOLS_NODE && typeOf(message) === 'tool' && message.artifact && !sentArtifacts.has(message.tool_call_id))
+                    {
+                        sentArtifacts.add(message.tool_call_id);
+                        send('attachment', message.artifact);
+                    }
+                }
+            }
+        }
+        const { values } = await agent.getState(config);
+        send('done', turnResult(req, values ?? {}));
+    }
+    catch (error)
+    {
+        if (!abort.signal.aborted) send('error', failureOf(error));
+    }
+    finally
+    {
+        clearInterval(heartbeat);
+        res.end();
+    }
 });
 
 // GET /agent/threads/:threadId: the conversation so far, to show it again after the app restarts.

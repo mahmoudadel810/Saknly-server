@@ -35,13 +35,16 @@ const rateLimit = (req, res, next) =>
     return next();
 };
 
-router.post('/chat', optionalAuth, rateLimit, validation({
+const chatBody = validation({
     body: joi.object({
         threadId: threadId.required(),
         message: joi.string().trim().min(1).max(1000).required(),
         language: joi.string().valid('ar', 'en'),
     }),
-}), agent.chat);
+});
+
+router.post('/chat', optionalAuth, rateLimit, chatBody, agent.chat);
+router.post('/chat/stream', optionalAuth, rateLimit, chatBody, agent.chatStream);
 
 router.get('/threads/:threadId', optionalAuth, validation({ params: joi.object({ threadId: threadId.required() }) }), agent.history);
 
