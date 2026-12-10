@@ -28,18 +28,25 @@ const textOf = (message) =>
 const typeOf = (message) => message._getType?.() ?? message.type;
 
 /** Maps an agent failure to what the user is told, and the HTTP status. */
-const failureOf = (error) =>
-{
-    if (error instanceof PIIDetectionError) return { status: 400, message: 'Please don\'t share card numbers in the chat' };
-    logger.warn(`Agent failed: ${error.message}`);
-    return error instanceof AgentUnavailableError
-        ? { status: 503, message: 'The assistant is not available right now' }
-        : { status: 503, message: 'The assistant could not answer right now. Try again in a moment' };
+const FAILURES = {
+    pii: { ar: 'من فضلك ما تكتبش أرقام كروت في المحادثة', en: 'Please don\'t share card numbers in the chat' },
+    unavailable: { ar: 'المساعد غير متاح دلوقتي', en: 'The assistant is not available right now' },
+    failed: { ar: 'المساعد ماقدرش يرد دلوقتي. حاول تاني بعد شوية.', en: 'The assistant could not answer right now. Try again in a moment' },
 };
 
-const unavailable = (error, next) =>
+/** The status and a short message in the user's language; the cause is logged, never shown. */
+const failureOf = (error, language = 'en') =>
 {
-    const { status, message } = failureOf(error);
+    if (error instanceof PIIDetectionError) return { status: 400, message: FAILURES.pii[language] };
+    logger.warn(`Agent failed: ${error.message}`);
+    return error instanceof AgentUnavailableError
+        ? { status: 503, message: FAILURES.unavailable[language] }
+        : { status: 503, message: FAILURES.failed[language] };
+};
+
+const unavailable = (error, req, next) =>
+{
+    const { status, message } = failureOf(error, contextOf(req).language);
     return next(new AppError(message, status));
 };
 
@@ -76,7 +83,7 @@ export const chat = asyncHandler(async (req, res, next) =>
     }
     catch (error)
     {
-        return unavailable(error, next);
+        return unavailable(error, req, next);
     }
     res.status(200).json(turnResult(req, state));
 });
@@ -109,7 +116,7 @@ export const chatStream = asyncHandler(async (req, res) =>
     }
     catch (error)
     {
-        const { status, message } = failureOf(error);
+        const { status, message } = failureOf(error, contextOf(req).language);
         return res.status(status).json({ success: false, message });
     }
 
@@ -164,7 +171,7 @@ export const chatStream = asyncHandler(async (req, res) =>
     }
     catch (error)
     {
-        if (!abort.signal.aborted) send('error', failureOf(error));
+        if (!abort.signal.aborted) send('error', failureOf(error, contextOf(req).language));
     }
     finally
     {
@@ -184,7 +191,7 @@ export const history = asyncHandler(async (req, res, next) =>
     }
     catch (error)
     {
-        return unavailable(error, next);
+        return unavailable(error, req, next);
     }
     const messages = (state?.values?.messages ?? [])
         .map((m) => ({ role: typeOf(m) === 'human' ? 'user' : typeOf(m) === 'ai' ? 'assistant' : null, text: textOf(m).trim() }))

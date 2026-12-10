@@ -16,7 +16,7 @@ export const draftFields = z.object({
     type: z.enum(TYPES).describe(`Property type, one of: ${TYPES.join(', ')}`),
     title: z.string().min(5).max(70).describe('A short listing title (5-70 characters), in Arabic unless the user writes English'),
     description: z.string().min(10).max(400).describe('The listing description (10-400 characters)'),
-    price: z.number().positive().max(MAX_PRICE).describe('EGP; per month for rent and student housing'),
+    price: z.number().min(1).max(MAX_PRICE).describe('EGP; per month for rent and student housing'),
     area: z.number().min(MIN_AREA).max(5000).describe('Square metres'),
     bedrooms: z.number().int().min(0).max(10),
     bathrooms: z.number().int().min(1).max(10),

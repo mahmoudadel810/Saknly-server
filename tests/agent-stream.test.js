@@ -97,6 +97,17 @@ describe('POST /agent/chat/stream', () =>
         expect(ofType(eventsOf(res), 'tool')).toHaveLength(8);
     });
 
+    it('ends with a short error in the user\'s language when the model keeps failing, never the raw error', async () =>
+    {
+        useScript([], { stream: true }); // every model call throws
+        const res = await stream({ threadId: newThread(), message: 'سكن قريب من الجامعة', language: 'ar' }).expect(200);
+        const events = eventsOf(res);
+        expect(ofType(events, 'token')).toHaveLength(0);
+        const [error] = ofType(events, 'error');
+        expect(error.message).toMatch(/المساعد/);
+        expect(res.text).not.toMatch(/Scripted model|Error/);
+    }, 15000);
+
     it('answers 503 as JSON, before any stream starts, when no model is configured', async () =>
     {
         setAgentForTests(null);

@@ -60,7 +60,9 @@ export const buildSaknlyAgent = ({ model, checkpointer, retriever, summarize = t
         piiMiddleware('credit_card', { strategy: 'block', applyToInput: true }),
         modelCallLimitMiddleware({ runLimit: 8, exitBehavior: 'end' }),
         toolCallLimitMiddleware({ runLimit: 12, exitBehavior: 'end' }),
-        modelRetryMiddleware({ maxRetries: 2, initialDelayMs: 500 }),
+        // 'error': a call that still fails ends the turn with the controller's short message. The default
+        // ('continue') would hand the provider's raw error text to the user as the assistant's reply.
+        modelRetryMiddleware({ maxRetries: 2, initialDelayMs: 500, onFailure: 'error' }),
         ...(summarize ? [summarizationMiddleware({ model, trigger: { tokens: 12000 }, keep: { messages: 20 } })] : []),
     ],
 });
