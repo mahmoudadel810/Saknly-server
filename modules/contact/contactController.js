@@ -51,7 +51,7 @@ export const updateContactStatus = asyncHandler(async (req, res, next) =>
     const updatedContact = await ContactUs.findByIdAndUpdate(
         id,
         { status },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!updatedContact)

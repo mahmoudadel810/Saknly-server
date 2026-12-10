@@ -481,7 +481,7 @@ export const approveProperty = asyncHandler(async (req, res, next) => {
             },
             $unset: { rejectionReason: 1 },
         },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
     );
     if (!property) return next(await notPendingError(id));
 
