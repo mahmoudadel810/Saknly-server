@@ -40,6 +40,34 @@ const DEFAULT_LIMIT = 10;
 
 export const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// Free-text search: every word must appear somewhere in the listing, so "شقة قريبة من الجامعة" finds a
+// flat whose description says "قريب من جامعة المنصورة" (matching the whole phrase found nothing).
+// Light Arabic normalisation: prepositions and filler words are dropped, the article and a final
+// ة/ه are stripped, and alef, yaa and taa marbuta variants match each other.
+const SEARCH_FIELDS = ['title', 'description', 'location.governorate', 'location.city', 'location.address', 'type', 'amenities'];
+const STOPWORDS = new Set([
+    'في', 'فى', 'من', 'على', 'علي', 'الى', 'إلى', 'الي', 'عن', 'مع', 'او', 'أو', 'و', 'ب', 'ل',
+    'قريب', 'قريبة', 'قريبه', 'قرب', 'جنب', 'بجوار', 'جوار', 'عايز', 'عاوز', 'اريد', 'أريد', 'محتاج', 'ابحث', 'أبحث',
+]);
+const MAX_SEARCH_WORDS = 6;
+const LETTER_VARIANTS = { 'ا': '[اأإآ]', 'أ': '[اأإآ]', 'إ': '[اأإآ]', 'آ': '[اأإآ]', 'ى': '[ىي]', 'ي': '[ىي]', 'ة': '[ةه]', 'ه': '[ةه]' };
+
+const wordPattern = (word) =>
+{
+    let stem = word.replace(/^(وال|بال|فال|كال|لل|ال)(?=.{2,})/, '');
+    stem = stem.replace(/(?<=.{2,})[ةه]$/, '');
+    return [...stem].map((ch) => LETTER_VARIANTS[ch] ?? escapeRegex(ch)).join('');
+};
+
+export const searchConditions = (search) =>
+{
+    const text = search.trim().slice(0, 100);
+    const words = text.split(/[\s،,.]+/).filter((w) => w && !STOPWORDS.has(w)).slice(0, MAX_SEARCH_WORDS);
+    const patterns = words.length ? [...new Set(words.map(wordPattern))].filter(Boolean) : [escapeRegex(text)];
+    const anyField = (pattern) => ({ $or: SEARCH_FIELDS.map((field) => ({ [field]: { $regex: pattern, $options: 'i' } })) });
+    return patterns.length === 1 ? anyField(patterns[0]) : { $and: patterns.map(anyField) };
+};
+
 const toScalar = (value, key) =>
 {
     if (NUMERIC_FIELDS.includes(key))
@@ -114,16 +142,7 @@ class ApiFeatures {
 
         const search = queryData?.search;
         if (typeof search === 'string' && search.trim()) {
-            const regex = { $regex: escapeRegex(search.trim().slice(0, 100)), $options: 'i' };
-            conditions.$or = [
-                { title: regex },
-                { description: regex },
-                { 'location.governorate': regex },
-                { 'location.city': regex },
-                { 'location.address': regex },
-                { type: regex },
-                { amenities: regex }
-            ];
+            Object.assign(conditions, searchConditions(search));
         }
 
         // Base conditions last: they win over anything from the query string
