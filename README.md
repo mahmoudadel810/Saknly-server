@@ -24,7 +24,7 @@ The REST API behind [Saknly](https://saknly-ruddy.vercel.app), an Arabic-first p
 
 ## Tech stack
 
-Node.js 22 · Express 5 · MongoDB with Mongoose 8 · RabbitMQ (amqplib) · JWT · Joi · Multer, sharp and Cloudinary · Nodemailer · Google OAuth (Passport) · Google Gemini · Docker Compose · Vitest, Supertest and mongodb-memory-server.
+Node.js 22 · Express 5 · MongoDB with Mongoose 9 · RabbitMQ (amqplib) · JWT · Joi · Multer, sharp and Cloudinary · Nodemailer · Google OAuth (Passport) · Google Gemini · Docker Compose · Vitest, Supertest and mongodb-memory-server.
 
 ## API overview
 
