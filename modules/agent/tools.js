@@ -5,6 +5,7 @@ import { z } from 'zod';
 import Property, { GOVERNORATES, PROPERTY_TYPES } from '../../Model/PropertyModel.js';
 import { PUBLIC_PROPERTY_FILTER } from '../Property/propertyController.js';
 import { draftFields, mergeDraft, missingFields } from './listingDraft.js';
+import { semanticSearch } from '../../services/ai/listingIndex.js';
 
 // The agent's tools. Each returns [text for the model, artifact for the app]: the model reads a
 // compact summary, and the app renders the artifact (listing cards, price stats, the draft) without
@@ -24,8 +25,26 @@ const line = (p) =>
     `- id ${p._id}: ${p.title} | ${p.type} | ${p.category} | ${p.price} EGP | ${p.location?.city}، ${p.location?.governorate} | ${p.bedrooms} bd, ${p.bathrooms} ba, ${p.area} m²`;
 
 const searchListings = tool(
-    async ({ category, type, governorate, city, minPrice, maxPrice, minBedrooms, keywords, limit }) =>
+    async ({ query, category, type, governorate, city, minPrice, maxPrice, minBedrooms, keywords, limit }) =>
     {
+        // A description of what they want: rank by meaning within the filters (RAG retrieval)
+        if (query)
+        {
+            const hits = await semanticSearch({
+                query, k: limit, fields: CARD_FIELDS,
+                filters: { category, type, governorate, city, minPrice, maxPrice, minBedrooms },
+            });
+            if (hits)
+            {
+                if (!hits.length) return ['No published listings match these filters. Suggest loosening one (area, price or type).', { type: 'listings', items: [] }];
+                const listings = hits.map((h) => h.listing);
+                return [
+                    `The ${listings.length} published listings closest to "${query}", best first (the app shows them as cards). Check each against what they asked; say plainly if none is a good fit:\n${listings.map(line).join('\n')}`,
+                    { type: 'listings', items: listings.map(toCard), ranking: 'semantic' },
+                ];
+            }
+            keywords ??= query; // no embedding model configured: plain keyword matching
+        }
         const filter = { ...PUBLIC_PROPERTY_FILTER };
         if (category) filter.category = category;
         if (type) filter.type = type;
@@ -50,8 +69,9 @@ const searchListings = tool(
     },
     {
         name: 'search_listings',
-        description: 'Search published Saknly listings by kind, type, place, price and bedrooms. Use it for any question about available properties; never describe listings that did not come from a tool.',
+        description: 'Search published Saknly listings by kind, type, place, price and bedrooms, and by meaning with `query`. Use it for any question about available properties; never describe listings that did not come from a tool.',
         schema: z.object({
+            query: z.string().max(200).optional().describe('What they are looking for in their own words, beyond the filters, e.g. "quiet flat with a balcony near Cairo University". Ranks listings by meaning.'),
             category: z.enum(['sale', 'rent', 'student']).optional(),
             type: z.enum(Object.values(PROPERTY_TYPES)).optional(),
             governorate: z.enum(GOVERNORATES).optional(),
@@ -59,7 +79,7 @@ const searchListings = tool(
             minPrice: z.number().positive().optional(),
             maxPrice: z.number().positive().optional(),
             minBedrooms: z.number().int().min(1).optional(),
-            keywords: z.string().max(60).optional().describe('Words to find in the title, description or address, e.g. a street or a university'),
+            keywords: z.string().max(60).optional().describe('Exact words to find in the title, description or address, e.g. a street name'),
             limit: z.number().int().min(1).max(10).default(5),
         }),
         responseFormat: 'content_and_artifact',
