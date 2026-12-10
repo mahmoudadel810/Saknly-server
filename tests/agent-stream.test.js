@@ -108,6 +108,16 @@ describe('POST /agent/chat/stream', () =>
         expect(res.text).not.toMatch(/Scripted model|Error/);
     }, 15000);
 
+    it('answers with the fallback model when the main one keeps failing', async () =>
+    {
+        useScript([], { stream: true, fallback: [reply('Answered by the lighter model.')] }); // the main model always throws
+        const res = await stream({ threadId: newThread(), message: 'hello' }).expect(200);
+        const events = eventsOf(res);
+        expect(ofType(events, 'error')).toHaveLength(0);
+        const [done] = ofType(events, 'done');
+        expect(done.reply).toBe('Answered by the lighter model.');
+    }, 15000);
+
     it('answers 503 as JSON, before any stream starts, when no model is configured', async () =>
     {
         setAgentForTests(null);

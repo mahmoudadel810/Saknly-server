@@ -25,10 +25,12 @@ export const setupAgentCheckpointer = async () =>
 };
 
 /** Installs an agent driven by `script` (see scriptedModel.js) and returns its model. */
-export const useScript = (script, options) =>
+export const useScript = (script, options = {}) =>
 {
     const model = scriptedModel(script, options);
-    setAgentForTests(buildSaknlyAgent({ model, checkpointer, retriever: createRetriever(), summarize: false }));
+    // options.fallback: a script for the fallback model, tried when `script` keeps failing
+    const fallbackModel = options.fallback ? scriptedModel(options.fallback, options) : undefined;
+    setAgentForTests(buildSaknlyAgent({ model, fallbackModel, checkpointer, retriever: createRetriever(), summarize: false }));
     return model;
 };
 

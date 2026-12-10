@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { GEMINI_MODEL } from '../chatBot/geminiClient.js';
+import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL } from '../chatBot/geminiClient.js';
 import { createRetriever } from './retriever.js';
 
 // The production agent, built once per server instance on first use: Gemini for the model and the
@@ -32,6 +32,9 @@ export const getAgent = async () =>
         await checkpointer.setup();
         return buildSaknlyAgent({
             model: new ChatGoogleGenerativeAI({ model: GEMINI_MODEL, apiKey, temperature: 0.3, maxRetries: 0 }),
+            fallbackModel: GEMINI_FALLBACK_MODEL === 'none' || GEMINI_FALLBACK_MODEL === GEMINI_MODEL
+                ? undefined
+                : new ChatGoogleGenerativeAI({ model: GEMINI_FALLBACK_MODEL, apiKey, temperature: 0.3, maxRetries: 0 }),
             checkpointer,
             retriever: createRetriever({ embedder: new GoogleGenerativeAIEmbeddings({ model: 'gemini-embedding-001', apiKey }) }),
         });

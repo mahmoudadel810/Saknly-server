@@ -1,5 +1,5 @@
 import {
-    createAgent, dynamicSystemPromptMiddleware, modelCallLimitMiddleware, modelRetryMiddleware,
+    createAgent, dynamicSystemPromptMiddleware, modelCallLimitMiddleware, modelFallbackMiddleware, modelRetryMiddleware,
     piiMiddleware, summarizationMiddleware, toolCallLimitMiddleware,
 } from 'langchain';
 import { z } from 'zod';
@@ -49,7 +49,7 @@ Today is ${new Date().toISOString().slice(0, 10)}.`;
  * The middleware is the guard rail: bounded steps per message, no card numbers in, retries on
  * a flaky model call, and long threads summarised instead of growing without end.
  */
-export const buildSaknlyAgent = ({ model, checkpointer, retriever, summarize = true }) => createAgent({
+export const buildSaknlyAgent = ({ model, fallbackModel, checkpointer, retriever, summarize = true }) => createAgent({
     model,
     tools: createTools({ retriever }),
     stateSchema,
@@ -60,6 +60,9 @@ export const buildSaknlyAgent = ({ model, checkpointer, retriever, summarize = t
         piiMiddleware('credit_card', { strategy: 'block', applyToInput: true }),
         modelCallLimitMiddleware({ runLimit: 8, exitBehavior: 'end' }),
         toolCallLimitMiddleware({ runLimit: 12, exitBehavior: 'end' }),
+        // When the main model still fails after its retries (Gemini answers 503 under high demand), the
+        // same call goes to a lighter model, with the same retries, before the turn gives up.
+        ...(fallbackModel ? [modelFallbackMiddleware(fallbackModel)] : []),
         // 'error': a call that still fails ends the turn with the controller's short message. The default
         // ('continue') would hand the provider's raw error text to the user as the assistant's reply.
         modelRetryMiddleware({ maxRetries: 2, initialDelayMs: 500, onFailure: 'error' }),
