@@ -355,4 +355,24 @@ describe('governorates', () =>
         expect(await titles('?location.governorate=الجيزة&location.city=الشيخ زايد')).toEqual(['zayed']);
         expect(await titles('?search=الغربية')).toEqual(['tanta']);
     });
+
+    it('matches every word of a search, not the exact phrase, with Arabic spelling variants', async () =>
+    {
+        const app = await getApp();
+        const owner = await makeUser();
+        await makeProperty(owner, { title: 'near-uni', description: 'شقة واسعة قريب من جامعة المنصورة، تشطيب سوبر لوكس.' });
+        await makeProperty(owner, { title: 'villa', type: 'فيلا', description: 'فيلا بحديقة خاصة وحمام سباحة في منطقة هادئة.' });
+        await makeProperty(owner, { title: 'shop', type: 'محل', description: 'محل على شارع تجاري رئيسي.' });
+
+        const titles = async (q) => (await request(app).get(`${API}/properties/allProperties?search=${encodeURIComponent(q)}`)).body.data.map(p => p.title).sort();
+        // the home page's own example: the words appear, the phrase does not
+        expect(await titles('شقة قريبة من الجامعة')).toEqual(['near-uni']);
+        // every word must match: a word no listing has empties the result
+        expect(await titles('شقة حديقة')).toEqual([]);
+        // ة/ه and alef variants, and the article, match each other
+        expect(await titles('فيلا بحديقه')).toEqual(['villa']);
+        expect(await titles('حمام السباحه')).toEqual(['villa']);
+        // only stop words: the phrase itself is searched
+        expect(await titles('في')).toEqual(['villa']);
+    });
 });
