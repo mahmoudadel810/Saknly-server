@@ -57,5 +57,8 @@
     "nodemon": "^3.1.10",
     "supertest": "^7.3.0",
     "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "mongodb": "~7.9.1"
   }
 }
