@@ -1,0 +1,196 @@
+import { tool } from 'langchain';
+import { Command } from '@langchain/langgraph';
+import { ToolMessage } from '@langchain/core/messages';
+import { z } from 'zod';
+import Property, { GOVERNORATES, PROPERTY_TYPES } from '../../Model/PropertyModel.js';
+import { PUBLIC_PROPERTY_FILTER } from '../Property/propertyController.js';
+import { draftFields, mergeDraft, missingFields } from './listingDraft.js';
+
+// The agent's tools. Each returns [text for the model, artifact for the app]: the model reads a
+// compact summary, and the app renders the artifact (listing cards, price stats, the draft) without
+// the model ever retyping prices or ids. Listing data only ever comes from these tools.
+
+const CARD_FIELDS = 'title price category type location.city location.governorate bedrooms bathrooms area images isNegotiable status views createdAt';
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A listing as the app's cards need it: the cover photo only. */
+const toCard = (p) =>
+{
+    const cover = p.images?.find((img) => img.isMain) ?? p.images?.[0];
+    return { ...p, _id: String(p._id), images: cover ? [cover] : [] };
+};
+
+const line = (p) =>
+    `- id ${p._id}: ${p.title} | ${p.type} | ${p.category} | ${p.price} EGP | ${p.location?.city}، ${p.location?.governorate} | ${p.bedrooms} bd, ${p.bathrooms} ba, ${p.area} m²`;
+
+const searchListings = tool(
+    async ({ category, type, governorate, city, minPrice, maxPrice, minBedrooms, keywords, limit }) =>
+    {
+        const filter = { ...PUBLIC_PROPERTY_FILTER };
+        if (category) filter.category = category;
+        if (type) filter.type = type;
+        if (governorate) filter['location.governorate'] = governorate;
+        if (city) filter['location.city'] = city;
+        if (minPrice || maxPrice) filter.price = { ...(minPrice && { $gte: minPrice }), ...(maxPrice && { $lte: maxPrice }) };
+        if (minBedrooms) filter.bedrooms = { $gte: minBedrooms };
+        if (keywords)
+        {
+            const pattern = { $regex: escapeRegex(keywords.trim()), $options: 'i' };
+            filter.$or = [{ title: pattern }, { description: pattern }, { 'location.address': pattern }, { 'location.district': pattern }];
+        }
+        const [listings, total] = await Promise.all([
+            Property.find(filter).sort({ createdAt: -1 }).limit(limit).select(CARD_FIELDS).lean(),
+            Property.countDocuments(filter),
+        ]);
+        if (!listings.length) return ['No published listings match. Suggest loosening a filter (area, price or type).', { type: 'listings', items: [] }];
+        return [
+            `${total} published listings match; showing ${listings.length} (the app shows them as cards, so don't repeat every detail):\n${listings.map(line).join('\n')}`,
+            { type: 'listings', items: listings.map(toCard) },
+        ];
+    },
+    {
+        name: 'search_listings',
+        description: 'Search published Saknly listings by kind, type, place, price and bedrooms. Use it for any question about available properties; never describe listings that did not come from a tool.',
+        schema: z.object({
+            category: z.enum(['sale', 'rent', 'student']).optional(),
+            type: z.enum(Object.values(PROPERTY_TYPES)).optional(),
+            governorate: z.enum(GOVERNORATES).optional(),
+            city: z.string().optional().describe('Arabic city name'),
+            minPrice: z.number().positive().optional(),
+            maxPrice: z.number().positive().optional(),
+            minBedrooms: z.number().int().min(1).optional(),
+            keywords: z.string().max(60).optional().describe('Words to find in the title, description or address, e.g. a street or a university'),
+            limit: z.number().int().min(1).max(10).default(5),
+        }),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+const getListing = tool(
+    async ({ id }) =>
+    {
+        if (!/^[0-9a-f]{24}$/i.test(id)) return ['That is not a listing id.', null];
+        const p = await Property.findOne({ _id: id, ...PUBLIC_PROPERTY_FILTER })
+            .select(`${CARD_FIELDS} description amenities floor totalFloors location paymentMethod downPayment installmentPeriodInYears leaseDuration deposit studentHousingDetails`)
+            .lean();
+        if (!p) return ['No published listing has this id.', null];
+        const details = [line(p), `Description: ${p.description}`, p.amenities?.length && `Amenities: ${p.amenities.join('، ')}`,
+            p.paymentMethod && `Payment: ${p.paymentMethod}${p.downPayment ? `, down payment ${p.downPayment} EGP over ${p.installmentPeriodInYears} years` : ''}`,
+            p.leaseDuration && `Lease: ${p.leaseDuration} months${p.deposit ? `, deposit ${p.deposit} EGP` : ''}`,
+            p.studentHousingDetails?.roomType && `Student housing: ${p.studentHousingDetails.roomType} room, ${p.studentHousingDetails.studentsPerRoom} per room, for ${p.studentHousingDetails.genderPolicy}`]
+            .filter(Boolean).join('\n');
+        return [details, { type: 'listings', items: [toCard(p)] }];
+    },
+    {
+        name: 'get_listing',
+        description: 'Full details of one published listing by id (from search_listings).',
+        schema: z.object({ id: z.string() }),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+const marketPrices = tool(
+    async ({ category, type, governorate, city }) =>
+    {
+        const filter = { ...PUBLIC_PROPERTY_FILTER, category };
+        if (type) filter.type = type;
+        if (governorate) filter['location.governorate'] = governorate;
+        if (city) filter['location.city'] = city;
+        const prices = (await Property.find(filter).select('price').lean()).map((p) => p.price).sort((a, b) => a - b);
+        if (prices.length < 3)
+            return [`Only ${prices.length} published listings match: too few for a fair price range. Try the governorate instead of the city.`, null];
+        const median = prices.length % 2 ? prices[(prices.length - 1) / 2] : Math.round((prices[prices.length / 2 - 1] + prices[prices.length / 2]) / 2);
+        const stats = { type: 'prices', category, propertyType: type ?? null, place: city ?? governorate ?? null, count: prices.length, min: prices[0], median, max: prices.at(-1) };
+        return [`Published ${category} prices${type ? ` for ${type}` : ''}${stats.place ? ` in ${stats.place}` : ''}: ${prices.length} listings, min ${stats.min}, median ${median}, max ${stats.max} EGP${category === 'sale' ? '' : ' per month'}.`, stats];
+    },
+    {
+        name: 'market_prices',
+        description: 'The price range (min, median, max) of published listings like this one. Use it to answer price questions and to suggest a fair price while listing a property.',
+        schema: z.object({
+            category: z.enum(['sale', 'rent', 'student']),
+            type: z.enum(Object.values(PROPERTY_TYPES)).optional(),
+            governorate: z.enum(GOVERNORATES).optional(),
+            city: z.string().optional(),
+        }),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+const myListings = tool(
+    async (_, runtime) =>
+    {
+        const userId = runtime.context?.userId;
+        if (!userId) return ['The user is not signed in. Ask them to sign in to see their listings.', null];
+        const listings = await Property.find({ owner: userId }).sort({ createdAt: -1 }).limit(10)
+            .select(`${CARD_FIELDS} isApproved isActive`).lean();
+        if (!listings.length) return ['The user has no listings yet. Offer to help them list one.', null];
+        const state = (p) => (p.isApproved && p.isActive ? 'published' : p.status === 'pending' ? 'under review' : 'not published');
+        return [listings.map((p) => `${line(p)} | ${state(p)}`).join('\n'), { type: 'listings', items: listings.map(toCard) }];
+    },
+    {
+        name: 'my_listings',
+        description: "The signed-in user's own listings and whether each is published, under review or not published.",
+        schema: z.object({}),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+const searchHelp = (retriever) => tool(
+    async ({ question }) =>
+    {
+        const results = await retriever.retrieve(question, 3);
+        if (!results.length) return 'Nothing in the help pages answers this. Say so, and suggest the Contact us form.';
+        return results.map(({ doc }) => `[${doc.title}]\n${doc.text}`).join('\n\n');
+    },
+    {
+        name: 'search_help',
+        description: 'Look up how Saknly works: publishing and review, photos, editing and deleting, sale/rent/student rules, the account, safety tips, contacting Saknly. Answer such questions only from what this returns.',
+        schema: z.object({ question: z.string().max(300) }),
+    },
+);
+
+const updateListingDraft = tool(
+    async (changes, runtime) =>
+    {
+        const { draft, problems, missing } = mergeDraft(runtime.state?.listingDraft ?? {}, changes);
+        const summary = [
+            problems.length ? `Not saved:\n${problems.map((p) => `- ${p}`).join('\n')}` : 'Saved.',
+            missing.length ? `Still needed: ${missing.join(', ')}. Ask for them one or two at a time.` : 'Every required field is filled: call show_listing_draft.',
+        ].join('\n');
+        return new Command({
+            update: {
+                listingDraft: draft,
+                messages: [new ToolMessage({ content: summary, tool_call_id: runtime.toolCallId, name: 'update_listing_draft' })],
+            },
+        });
+    },
+    {
+        name: 'update_listing_draft',
+        description: 'Save details of the property the user wants to list, as soon as they give them. Send only the fields you just learned. The reply says what is still needed.',
+        schema: draftFields,
+    },
+);
+
+const showListingDraft = tool(
+    async (_, runtime) =>
+    {
+        const draft = runtime.state?.listingDraft ?? {};
+        const missing = missingFields(draft);
+        return [
+            missing.length
+                ? `Shown to the user as a draft with these still missing: ${missing.join(', ')}. They can finish them in the form.`
+                : 'Shown to the user. Tell them to tap "Review and add photos": they add at least one photo and publish from the form, and the listing then waits for review.',
+            { type: 'listing_draft', draft, missing },
+        ];
+    },
+    {
+        name: 'show_listing_draft',
+        description: 'Show the user the listing prepared so far as a card that opens the listing form with everything filled in. The agent never publishes: the user adds photos and publishes.',
+        schema: z.object({}),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+export const createTools = ({ retriever }) => [
+    searchListings, getListing, marketPrices, myListings, searchHelp(retriever), updateListingDraft, showListingDraft,
+];

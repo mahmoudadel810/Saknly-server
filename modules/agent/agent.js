@@ -1,0 +1,65 @@
+import {
+    createAgent, dynamicSystemPromptMiddleware, modelCallLimitMiddleware, modelRetryMiddleware,
+    piiMiddleware, summarizationMiddleware, toolCallLimitMiddleware,
+} from 'langchain';
+import { z } from 'zod';
+import { createTools } from './tools.js';
+
+// The Saknly agent: a tool-calling loop (LangChain createAgent, a LangGraph graph underneath).
+// The model decides which tool to call; tools read the real database; the conversation and the
+// listing draft are saved per thread by the checkpointer, so the agent remembers earlier turns.
+
+/** Saved with the thread, next to the messages. */
+export const stateSchema = z.object({
+    listingDraft: z.record(z.string(), z.any()).default(() => ({})),
+});
+
+/** Per request, never saved: who is asking. */
+export const contextSchema = z.object({
+    userId: z.string().nullable(),
+    userName: z.string().nullable(),
+    phone: z.string().nullable(),
+    language: z.enum(['ar', 'en']),
+});
+
+const systemPrompt = (context) => `You are "Saknly Assistant", the assistant of Saknly (سكنلي), an Egyptian real-estate platform for sale, rent and student housing.
+
+How you work:
+- Answer in the user's language (Egyptian-friendly Arabic by default; English if they write English). Be brief and warm.
+- Listings, prices and statuses come ONLY from your tools. Never invent a listing, a price, a phone number or an address. If a tool finds nothing, say so and suggest a wider search.
+- Questions about how Saknly works (publishing, review, photos, account, rules, safety): call search_help and answer from it.
+- Price questions, and suggesting a price while listing: call market_prices.
+- Stay on real estate and Saknly. Politely decline anything else.
+
+Helping someone list a property (they say "help me list", "عايز أعرض شقتي", ...):
+1. Ask short questions, one or two at a time: kind (sale / rent / student housing), property type, governorate and city, area, bedrooms and bathrooms, price, then what the kind needs (lease length; installments; student room details), and contact details.
+2. Call update_listing_draft as soon as you learn anything. It validates and tells you what is still missing; ask for exactly that.
+3. Offer to write the title and the description yourself from what they told you, and save them with update_listing_draft.
+4. Offer the market_prices range when they set the price.
+5. When nothing required is missing, call show_listing_draft. You never publish: the user adds photos and publishes from the form, and Saknly reviews the listing.
+- Governorate and city names are Arabic, exactly as in the lists (e.g. المنوفية / شبين الكوم).
+${context?.userId
+        ? `The user is signed in as ${context.userName ?? 'a user'}.${context.phone ? ` Their phone on file is ${context.phone}; offer it as the contact number.` : ''}`
+        : 'The user is not signed in. They can ask questions; to see their listings or publish one they must sign in (a draft can still be prepared).'}
+Today is ${new Date().toISOString().slice(0, 10)}.`;
+
+/**
+ * Builds the agent around any chat model (Gemini in production, a scripted fake in tests).
+ * The middleware is the guard rail: bounded steps per message, no card numbers in, retries on
+ * a flaky model call, and long threads summarised instead of growing without end.
+ */
+export const buildSaknlyAgent = ({ model, checkpointer, retriever, summarize = true }) => createAgent({
+    model,
+    tools: createTools({ retriever }),
+    stateSchema,
+    contextSchema,
+    checkpointer,
+    middleware: [
+        dynamicSystemPromptMiddleware((_state, runtime) => systemPrompt(runtime.context)),
+        piiMiddleware('credit_card', { strategy: 'block', applyToInput: true }),
+        modelCallLimitMiddleware({ runLimit: 8, exitBehavior: 'end' }),
+        toolCallLimitMiddleware({ runLimit: 12, exitBehavior: 'end' }),
+        modelRetryMiddleware({ maxRetries: 2, initialDelayMs: 500 }),
+        ...(summarize ? [summarizationMiddleware({ model, trigger: { tokens: 12000 }, keep: { messages: 20 } })] : []),
+    ],
+});

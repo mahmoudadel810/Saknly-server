@@ -10,6 +10,7 @@ import propertyCommentRoutes from './Property/propertyCommentRoutes.js';
 
 import chatRoutes from "./chatBot/chat.routes.js";
 import adminRoutes from './Admin/adminRoutes.js';
+import agentRoutes from './agent/agentRoutes.js';
 
 const routes = {
   auth: {
@@ -53,6 +54,10 @@ const routes = {
   admin: {
     path: '/api/saknly/v1/admin',
     router: adminRoutes
+  },
+  agent: {
+    path: '/api/saknly/v1/agent',
+    router: agentRoutes
   }
 };
 
