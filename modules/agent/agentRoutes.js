@@ -35,6 +35,17 @@ const rateLimit = (req, res, next) =>
     return next();
 };
 
+const resumeBody = validation({
+    body: joi.object({
+        threadId: threadId.required(),
+        decisions: joi.array().min(1).max(5).items(joi.object({
+            type: joi.string().valid('approve', 'reject').required(),
+            message: joi.string().trim().max(300),
+        })).required(),
+        language: joi.string().valid('ar', 'en'),
+    }),
+});
+
 const chatBody = validation({
     body: joi.object({
         threadId: threadId.required(),
@@ -45,6 +56,9 @@ const chatBody = validation({
 
 router.post('/chat', optionalAuth, rateLimit, chatBody, agent.chat);
 router.post('/chat/stream', optionalAuth, rateLimit, chatBody, agent.chatStream);
+// Continue a turn that waits for the user's approval of an action (send_inquiry, save_search)
+router.post('/chat/resume', optionalAuth, rateLimit, resumeBody, agent.chat);
+router.post('/chat/resume/stream', optionalAuth, rateLimit, resumeBody, agent.chatStream);
 
 router.get('/threads/:threadId', optionalAuth, validation({ params: joi.object({ threadId: threadId.required() }) }), agent.history);
 

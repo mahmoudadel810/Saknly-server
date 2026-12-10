@@ -6,6 +6,9 @@ import Property, { GOVERNORATES, PROPERTY_TYPES } from '../../Model/PropertyMode
 import { PUBLIC_PROPERTY_FILTER } from '../Property/propertyController.js';
 import { draftFields, mergeDraft, missingFields } from './listingDraft.js';
 import { semanticSearch } from '../../services/ai/listingIndex.js';
+import User from '../../Model/UserModel.js';
+import { createInquiry, InquiryError } from '../../services/inquiries.js';
+import { createSavedSearch, SavedSearchError } from '../../services/ai/savedSearchAlerts.js';
 
 // The agent's tools. Each returns [text for the model, artifact for the app]: the model reads a
 // compact summary, and the app renders the artifact (listing cards, price stats, the draft) without
@@ -211,6 +214,83 @@ const showListingDraft = tool(
     },
 );
 
+// Actions with an effect outside the conversation. Each one pauses for the user's approval first
+// (humanInTheLoopMiddleware in agent.js): the model proposes, the user approves or declines.
+
+const sendInquiry = tool(
+    async ({ propertyId, message }, runtime) =>
+    {
+        const userId = runtime.context?.userId;
+        if (!userId) return ['The user is not signed in. Ask them to sign in to contact the owner.', null];
+        const user = await User.findById(userId).select('userName firstName lastName email phone').lean();
+        if (!user?.phone) return ['The user has no phone number on their account. Ask them to add one in their profile, or to use the contact form on the listing page.', null];
+        try
+        {
+            const name = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.userName;
+            const inquiry = await createInquiry({ propertyId, name, email: user.email, phone: user.phone, message });
+            return [
+                'Sent. The owner received the message with the user\'s name, email and phone, and will contact them.',
+                { type: 'action_result', action: 'send_inquiry', ok: true, propertyId, propertyTitle: inquiry.property?.title ?? null },
+            ];
+        }
+        catch (error)
+        {
+            if (error instanceof InquiryError) return [`Not sent: ${error.message}.`, { type: 'action_result', action: 'send_inquiry', ok: false }];
+            throw error;
+        }
+    },
+    {
+        name: 'send_inquiry',
+        description: 'Send a message to the owner of a published listing on the user\'s behalf, with their name, email and phone from their account. Only for signed-in users who asked to contact the owner. The user approves it before it is sent.',
+        schema: z.object({
+            propertyId: z.string().regex(/^[0-9a-f]{24}$/i).describe('The listing id, from search_listings or get_listing'),
+            message: z.string().min(10).max(1000).describe('The message to the owner, in the user\'s language, written from the user\'s side (e.g. asking about availability and a viewing time)'),
+        }),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+const saveSearch = tool(
+    async ({ name, query, ...filters }, runtime) =>
+    {
+        const userId = runtime.context?.userId;
+        if (!userId) return ['The user is not signed in. Ask them to sign in to save a search.', null];
+        try
+        {
+            const saved = await createSavedSearch(userId, { name, query, filters });
+            return [
+                `Saved as "${saved.name}". The user gets an email when a matching listing is published, and can stop it any time.`,
+                { type: 'action_result', action: 'save_search', ok: true, name: saved.name },
+            ];
+        }
+        catch (error)
+        {
+            if (error instanceof SavedSearchError) return [`Not saved: ${error.message}`, { type: 'action_result', action: 'save_search', ok: false }];
+            throw error;
+        }
+    },
+    {
+        name: 'save_search',
+        description: 'Save a search so the user gets an email when a matching listing is published. Offer it when a search finds nothing good, or when they ask to be told about new listings. The user approves it before it is saved.',
+        schema: z.object({
+            name: z.string().max(80).describe('A short Arabic name for the search, e.g. "شقق إيجار في طنطا"'),
+            query: z.string().max(200).optional().describe('What they want in their own words, matched by meaning'),
+            category: z.enum(['sale', 'rent', 'student']).optional(),
+            type: z.enum(Object.values(PROPERTY_TYPES)).optional(),
+            governorate: z.enum(GOVERNORATES).optional(),
+            city: z.string().optional().describe('Arabic city name'),
+            minPrice: z.number().min(1).optional(),
+            maxPrice: z.number().min(1).optional(),
+            minBedrooms: z.number().int().min(1).max(10).optional(),
+        }),
+        responseFormat: 'content_and_artifact',
+    },
+);
+
+/** Tools that act on the user's behalf: each call waits for their approval. */
+export const APPROVAL_TOOLS = ['send_inquiry', 'save_search'];
+
 export const createTools = ({ retriever }) => [
     searchListings, getListing, marketPrices, myListings, searchHelp(retriever), updateListingDraft, showListingDraft,
+    sendInquiry, saveSearch,
 ];

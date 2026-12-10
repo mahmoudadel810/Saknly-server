@@ -1,4 +1,5 @@
 import { PIIDetectionError } from 'langchain';
+import { Command } from '@langchain/langgraph';
 import { AppError, asyncHandler } from '../../middelWares/errorMiddleware.js';
 import logger from '../../utils/logger.js';
 import { AgentUnavailableError, getAgent } from './runtime.js';
@@ -16,7 +17,11 @@ const contextOf = (req) => ({
 
 // recursionLimit counts graph steps, and every middleware hook is a step: it is only a backstop,
 // set high enough that the model/tool call limits in agent.js stop a turn first.
-const runConfig = (req) => ({ configurable: { thread_id: threadKey(req) }, context: contextOf(req), recursionLimit: 100 });
+const runConfig = (req) => ({
+    configurable: { thread_id: threadKey(req), signedIn: Boolean(req.user?._id) },
+    context: contextOf(req),
+    recursionLimit: 100,
+});
 
 const userMessage = (req) => ({ messages: [{ role: 'user', content: req.body.message }] });
 
@@ -58,34 +63,86 @@ const limitReply = {
     en: "Sorry, I couldn't get to an answer this time. Could you rephrase or try a simpler search?",
 };
 
-/** The response for one turn, from the thread's state after it: the reply, the cards, the draft. */
-const turnResult = (req, state) =>
+/** The approval the thread is waiting for (an action the agent proposed), or null. */
+const pendingApprovalOf = (snapshot) =>
 {
-    // This turn's messages: everything after the user's message just sent.
+    const request = (snapshot?.tasks ?? []).flatMap((task) => task.interrupts ?? []).map((i) => i.value).find((v) => v?.actionRequests);
+    if (!request) return null;
+    return { actions: request.actionRequests.map(({ name, args }) => ({ name, args })) };
+};
+
+/**
+ * The response for one turn, from the thread's state after it: the reply, the cards, the draft,
+ * and the approval it waits for. `from` is the index of the turn's first message (a resumed turn
+ * continues after the messages it had before; a new turn starts after the user's message).
+ */
+const turnResult = (req, snapshot, from) =>
+{
+    const state = snapshot?.values ?? {};
     const messages = state.messages ?? [];
-    let start = messages.length - 1;
-    while (start >= 0 && typeOf(messages[start]) !== 'human') start -= 1;
-    const turn = messages.slice(start + 1);
+    let start = from;
+    if (start === undefined)
+    {
+        start = messages.length - 1;
+        while (start >= 0 && typeOf(messages[start]) !== 'human') start -= 1;
+        start += 1;
+    }
+    const turn = messages.slice(start);
     const attachments = turn.filter((m) => typeOf(m) === 'tool' && m.artifact).map((m) => m.artifact);
     const lastText = [...turn].reverse().map((m) => (typeOf(m) === 'ai' ? textOf(m).trim() : '')).find(Boolean) ?? '';
     const reply = STOPPED_BY_LIMIT.test(lastText) ? limitReply[contextOf(req).language] : lastText;
-    return { success: true, threadId: req.body.threadId, reply, attachments, listingDraft: state.listingDraft ?? {} };
+    return {
+        success: true,
+        threadId: req.body.threadId,
+        reply,
+        attachments,
+        listingDraft: state.listingDraft ?? {},
+        pendingApproval: pendingApprovalOf(snapshot),
+    };
+};
+
+/** What a request runs: the user's new message, or the user's decisions on a pending approval. */
+const inputOf = (req) => (req.body.decisions
+    ? new Command({ resume: { decisions: req.body.decisions.map(({ type, message }) => (type === 'reject' && message ? { type, message } : { type })) } })
+    : userMessage(req));
+
+/**
+ * Checks a resume request against the thread: there must be a pending approval, with one decision
+ * per proposed action. Returns the index the resumed turn starts from, or an AppError.
+ */
+const checkResume = async (agent, req) =>
+{
+    const snapshot = await agent.getState(runConfig(req));
+    const pending = pendingApprovalOf(snapshot);
+    const language = contextOf(req).language;
+    if (!pending) return new AppError(language === 'ar' ? 'مفيش طلب موافقة مستني رد' : 'Nothing is waiting for approval', 409);
+    if (pending.actions.length !== req.body.decisions.length)
+        return new AppError(`Expected ${pending.actions.length} decision(s), one per proposed action`, 400);
+    return (snapshot.values?.messages ?? []).length;
 };
 
 // POST /agent/chat { threadId, message, language }
+// POST /agent/chat/resume { threadId, decisions: [{ type: 'approve' | 'reject', message? }], language }
 export const chat = asyncHandler(async (req, res, next) =>
 {
-    let state;
+    let snapshot;
+    let from;
     try
     {
         const agent = await getAgent();
-        state = await agent.invoke(userMessage(req), runConfig(req));
+        if (req.body.decisions)
+        {
+            from = await checkResume(agent, req);
+            if (from instanceof AppError) return next(from);
+        }
+        await agent.invoke(inputOf(req), runConfig(req));
+        snapshot = await agent.getState(runConfig(req));
     }
     catch (error)
     {
         return unavailable(error, req, next);
     }
-    res.status(200).json(turnResult(req, state));
+    res.status(200).json(turnResult(req, snapshot, from));
 });
 
 const HEARTBEAT_MS = 15_000;
@@ -102,17 +159,26 @@ const messagesIn = (update) =>
  * Events while it happens:
  *   token       { text }                      reply text as the model writes it
  *   tool        { name }                      the agent started a tool ("searching listings…")
- *   attachment  { ...artifact }               a tool's cards (listings, prices, the draft)
+ *   attachment  { ...artifact }               a tool's cards (listings, prices, the draft, an action's result)
+ *   approval    { actions: [{ name, args }] } the agent proposes an action and waits: resume with
+ *                                             /agent/chat/resume/stream and the user's decisions
  *   done        { ...same body as /chat }     the final reply; replaces the streamed text
  *   error       { status, message }
  * Closing the connection stops the run, so an abandoned answer costs no more model calls.
+ * The resume endpoint streams the same events for the rest of a turn that waited for approval.
  */
-export const chatStream = asyncHandler(async (req, res) =>
+export const chatStream = asyncHandler(async (req, res, next) =>
 {
     let agent;
+    let from;
     try
     {
         agent = await getAgent();
+        if (req.body.decisions)
+        {
+            from = await checkResume(agent, req);
+            if (from instanceof AppError) return next(from);
+        }
     }
     catch (error)
     {
@@ -141,7 +207,7 @@ export const chatStream = asyncHandler(async (req, res) =>
     const sentArtifacts = new Set();
     try
     {
-        const stream = await agent.stream(userMessage(req), { ...config, streamMode: ['messages', 'updates'], signal: abort.signal });
+        const stream = await agent.stream(inputOf(req), { ...config, streamMode: ['messages', 'updates'], signal: abort.signal });
         for await (const [mode, chunk] of stream)
         {
             if (mode === 'messages')
@@ -166,8 +232,9 @@ export const chatStream = asyncHandler(async (req, res) =>
                 }
             }
         }
-        const { values } = await agent.getState(config);
-        send('done', turnResult(req, values ?? {}));
+        const result = turnResult(req, await agent.getState(config), from);
+        if (result.pendingApproval) send('approval', result.pendingApproval);
+        send('done', result);
     }
     catch (error)
     {
@@ -196,5 +263,11 @@ export const history = asyncHandler(async (req, res, next) =>
     const messages = (state?.values?.messages ?? [])
         .map((m) => ({ role: typeOf(m) === 'human' ? 'user' : typeOf(m) === 'ai' ? 'assistant' : null, text: textOf(m).trim() }))
         .filter((m) => m.role && m.text);
-    res.status(200).json({ success: true, threadId: req.params.threadId, messages, listingDraft: state?.values?.listingDraft ?? {} });
+    res.status(200).json({
+        success: true,
+        threadId: req.params.threadId,
+        messages,
+        listingDraft: state?.values?.listingDraft ?? {},
+        pendingApproval: pendingApprovalOf(state),
+    });
 });

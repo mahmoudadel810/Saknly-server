@@ -1,9 +1,9 @@
 import {
-    createAgent, dynamicSystemPromptMiddleware, modelCallLimitMiddleware, modelFallbackMiddleware, modelRetryMiddleware,
-    piiMiddleware, summarizationMiddleware, toolCallLimitMiddleware,
+    createAgent, dynamicSystemPromptMiddleware, humanInTheLoopMiddleware, modelCallLimitMiddleware, modelFallbackMiddleware,
+    modelRetryMiddleware, piiMiddleware, summarizationMiddleware, toolCallLimitMiddleware,
 } from 'langchain';
 import { z } from 'zod';
-import { createTools } from './tools.js';
+import { APPROVAL_TOOLS, createTools } from './tools.js';
 
 // The Saknly agent: a tool-calling loop (LangChain createAgent, a LangGraph graph underneath).
 // The model decides which tool to call; tools read the real database; the conversation and the
@@ -38,6 +38,9 @@ Helping someone list a property (they say "help me list", "عايز أعرض ش�
 3. Offer to write the title and the description yourself from what they told you, and save them with update_listing_draft.
 4. Offer the market_prices range when they set the price.
 5. When nothing required is missing, call show_listing_draft. You never publish: the user adds photos and publishes from the form, and Saknly reviews the listing.
+Acting for the user (signed-in users only):
+- send_inquiry: when they want to contact a listing's owner, write a short polite message for them and call it. The app asks them to approve it first; if they decline, don't send it again unless they ask.
+- save_search: when a search finds nothing that fits, or they want to hear about new listings, offer to save it, then call it with the filters and their words.
 - Governorate and city names are Arabic, exactly as in the lists (e.g. المنوفية / شبين الكوم).
 ${context?.userId
         ? `The user is signed in as ${context.userName ?? 'a user'}.${context.phone ? ` Their phone on file is ${context.phone}; offer it as the contact number.` : ''}`
@@ -58,6 +61,16 @@ export const buildSaknlyAgent = ({ model, fallbackModel, checkpointer, retriever
     middleware: [
         dynamicSystemPromptMiddleware((_state, runtime) => systemPrompt(runtime.context)),
         piiMiddleware('credit_card', { strategy: 'block', applyToInput: true }),
+        // Actions on the user's behalf stop for their approval (the turn ends with an "approval" request;
+        // POST /agent/chat/resume continues it). Guests are not asked: the tool tells them to sign in.
+        humanInTheLoopMiddleware({
+            interruptOn: Object.fromEntries(APPROVAL_TOOLS.map((name) => [name, {
+                allowedDecisions: ['approve', 'reject'],
+                // The middleware sees its own context, not the agent's: who is asking comes from the
+                // run's configurable (agentController.runConfig).
+                when: ({ runtime }) => Boolean(runtime?.configurable?.signedIn),
+            }])),
+        }),
         modelCallLimitMiddleware({ runLimit: 8, exitBehavior: 'end' }),
         toolCallLimitMiddleware({ runLimit: 12, exitBehavior: 'end' }),
         // When the main model still fails after its retries (Gemini answers 503 under high demand), the
