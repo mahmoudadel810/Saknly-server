@@ -248,6 +248,19 @@ const propertySchema = new mongoose.Schema(
         },
         approvedAt: Date,
         rejectionReason: String,
+        // AI pre-moderation (services/ai/listingReview.js): advice for the admin who reviews the
+        // listing, never a decision. Hidden from every response unless selected with +aiReview.
+        aiReview: {
+            type: {
+                verdict: { type: String, enum: ['ok', 'check', 'reject_suggested'] },
+                summary: String,
+                issues: [{ _id: false, code: String, severity: { type: String, enum: ['info', 'check', 'reject'] }, message: String }],
+                model: String,
+                textHash: String,
+                reviewedAt: Date,
+            },
+            select: false,
+        },
         views: {
             type: Number,
             default: 0,

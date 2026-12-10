@@ -12,7 +12,7 @@ export const QUEUES = Object.freeze({
     email: {
         name: 'email.notifications',
         exchange: EXCHANGES.events,
-        bindings: ['user.*', 'property.approved', 'property.denied', 'inquiry.created'],
+        bindings: ['user.*', 'property.approved', 'property.denied', 'inquiry.created', 'savedSearch.match'],
     },
     audit: {
         name: 'audit.log',
@@ -27,7 +27,7 @@ export const QUEUES = Object.freeze({
     ai: {
         name: 'ai.listings',
         exchange: EXCHANGES.ai,
-        bindings: ['listing.index'],
+        bindings: ['listing.index', 'listing.review'],
     },
 });
 

@@ -2,6 +2,7 @@ import User from "../../Model/UserModel.js";
 import { asyncHandler, AppError } from "../../middelWares/errorMiddleware.js";
 import Property from '../../Model/PropertyModel.js';
 import Comment from '../../Model/CommentModel.js';
+import SavedSearch from '../../Model/SavedSearchModel.js';
 import { PUBLIC_PROPERTY_FILTER } from '../Property/propertyController.js';
 import { dropFromListingIndex } from '../../services/ai/pipeline.js';
 
@@ -135,6 +136,7 @@ export const deleteUser = asyncHandler(async (req, res, next) => {
         dropFromListingIndex(ownListings),
         Property.updateMany({ favorites: deletedUser._id }, { $pull: { favorites: deletedUser._id } }),
         Comment.deleteMany({ user: deletedUser._id }),
+        SavedSearch.deleteMany({ user: deletedUser._id }),
     ]);
 
     res.status(200).json({

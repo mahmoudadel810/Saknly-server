@@ -11,6 +11,7 @@ import propertyCommentRoutes from './Property/propertyCommentRoutes.js';
 import chatRoutes from "./chatBot/chat.routes.js";
 import adminRoutes from './Admin/adminRoutes.js';
 import agentRoutes from './agent/agentRoutes.js';
+import savedSearchRoutes from './SavedSearch/savedSearchRoutes.js';
 
 const routes = {
   auth: {
@@ -58,6 +59,10 @@ const routes = {
   agent: {
     path: '/api/saknly/v1/agent',
     router: agentRoutes
+  },
+  savedSearches: {
+    path: '/api/saknly/v1/saved-searches',
+    router: savedSearchRoutes
   }
 };
 

@@ -6,7 +6,7 @@ import { removeMedia } from '../../services/mediaCleanup.js';
 import ApiFeatures from '../../utils/apiFeatures.js';
 import { dispatchEmail } from '../../services/notify.js';
 import { publishEvent } from '../../services/queue/publisher.js';
-import { dropFromListingIndex, requestListingIndex } from '../../services/ai/pipeline.js';
+import { dropFromListingIndex, requestListingIndex, requestListingReview } from '../../services/ai/pipeline.js';
 import userModel from '../../Model/UserModel.js';
 import Agency from '../../Model/AgencyModel.js';
 import Comment from '../../Model/CommentModel.js';
@@ -259,6 +259,7 @@ export const addProperty = asyncHandler(async (req, res, next) =>
     const newProperty = new propertyModel(newPropertyData);
     await newProperty.save();
     if (isPublic(newProperty)) await requestListingIndex(newProperty._id);
+    else await requestListingReview(newProperty._id);
 
     // If property has an agency, push its ID to the agency's properties array
     if (newProperty.agency) {
@@ -347,7 +348,11 @@ export const updateProperty = asyncHandler(async (req, res, next) =>
     await property.save();
     // Back in review after an owner's edit: out of search until approved again
     if (isPublic(property)) await requestListingIndex(property._id);
-    else await dropFromListingIndex(property._id);
+    else
+    {
+        await dropFromListingIndex(property._id);
+        if (property.status === 'pending') await requestListingReview(property._id);
+    }
 
     // Keep agency.properties[] in sync when an admin moves the listing
     const currentAgency = property.agency ? property.agency.toString() : null;
@@ -455,6 +460,7 @@ export const getPendingProperties = asyncHandler(async (req, res, next) => {
         filter.category = category;
     }
     const properties = await propertyModel.find(filter)
+        .select('+aiReview')
         .sort({ createdAt: -1 })
         .populate('owner', 'userName email')
         .populate('agent', 'userName email');
