@@ -15,7 +15,7 @@ import { cosineSimilarity, getEmbedder } from './embeddings.js';
 //
 // Two backends with the same results contract:
 //   VECTOR_SEARCH=atlas  MongoDB Atlas Vector Search ($vectorSearch on the listing_vectors index,
-//                        created by scripts/create-vector-index.js)
+//                        created in Atlas beforehand)
 //   default (local)      cosine similarity in the process over the filtered candidates: for local
 //                        development, tests and a small catalogue (up to LOCAL_CANDIDATES listings)
 

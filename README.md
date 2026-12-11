@@ -89,8 +89,6 @@ Features whose variables are missing switch off cleanly; for example, Google sig
 | `npm run seed -- --reset` | Replace the data with demo content |
 | `npm run worker` | Start the queue worker (needs `RABBITMQ_URL`) |
 | `node scripts/queue-smoke.js` | End-to-end queue check against the compose stack |
-| `npm run eval` | Agent evals on the real model (needs `GEMINI_API_KEY`; in-memory database) |
-| `node scripts/index-listings.js` | Build the semantic search index for published listings |
 
 ## AI features
 
@@ -125,8 +123,6 @@ Middleware bounds every turn: card numbers are blocked, model and tool calls are
 - *Saved-search alerts*: when a listing is published, saved searches whose filters it meets, and whose description it matches by meaning, get one email. A search remembers which listings it was told about, so a retried job never sends twice.
 
 **Tracing**: every turn logs one line with its latency, the tools called, model calls, tokens and outcome. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` to send full traces to LangSmith. Runs are tagged `saknly-agent` and carry no personal data.
-
-**Evals** (`evals/agent-evals.js`, `npm run eval`): 14 Arabic and English cases run the real agent on the real model, against an in-memory database seeded with the 60 demo listings. They score the right tool, the right arguments, approval before any action, grounding (no price in the reply that the tools did not return) and reply language. Cases that hit the provider's quota are reported as skipped, not failed (the Gemini free tier allows about 20 requests a day per model). The latest run is in [evals/results/latest.md](evals/results/latest.md).
 
 ## Message queue (RabbitMQ)
 

@@ -14,5 +14,3 @@ logs/
 *.md
 !README.md
 
-# Agent eval report (npm run eval), kept as the latest baseline
-!evals/results/latest.md
