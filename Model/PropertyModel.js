@@ -248,6 +248,19 @@ const propertySchema = new mongoose.Schema(
         },
         approvedAt: Date,
         rejectionReason: String,
+        // AI pre-moderation (services/ai/listingReview.js): advice for the admin who reviews the
+        // listing, never a decision. Hidden from every response unless selected with +aiReview.
+        aiReview: {
+            type: {
+                verdict: { type: String, enum: ['ok', 'check', 'reject_suggested'] },
+                summary: String,
+                issues: [{ _id: false, code: String, severity: { type: String, enum: ['info', 'check', 'reject'] }, message: String }],
+                model: String,
+                textHash: String,
+                reviewedAt: Date,
+            },
+            select: false,
+        },
         views: {
             type: Number,
             default: 0,
@@ -373,7 +386,7 @@ propertySchema.virtual('inquiriesCount').get(function () {
 
 // The governorate follows the city: filled in when missing, re-derived when only the city changes,
 // and a city from another governorate is rejected.
-propertySchema.pre('validate', function (next) {
+propertySchema.pre('validate', function () {
     const location = this.location;
     const city = location?.city;
     const derived = governorateOfCity(city);
@@ -384,11 +397,10 @@ propertySchema.pre('validate', function (next) {
             this.invalidate('location.city', `City ${city} is not in governorate ${location.governorate}`, city);
         }
     }
-    next();
 });
 
 // Pre-save middleware to generate slug
-propertySchema.pre('save', function (next) {
+propertySchema.pre('save', function () {
     if (this.isModified('title') || this.isNew) {
         const randomString = crypto.randomBytes(4).toString('hex');
         this.slug = this.title
@@ -403,8 +415,6 @@ propertySchema.pre('save', function (next) {
     if (this.isStudentFriendly && !this.studentHousingDetails.isEnabled) {
         this.studentHousingDetails.isEnabled = true;
     }
-
-    next();
 });
 
 // Method to increment views

@@ -25,6 +25,10 @@
   "license": "MIT",
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
+    "@langchain/core": "^1.5.1",
+    "@langchain/google-genai": "^2.3.7",
+    "@langchain/langgraph": "^1.7.5",
+    "@langchain/langgraph-checkpoint-mongodb": "^1.5.2",
     "amqplib": "^0.10.9",
     "bcryptjs": "^3.0.2",
     "cloudinary": "^1.41.3",
@@ -36,7 +40,8 @@
     "helmet": "^8.1.0",
     "joi": "^17.13.3",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.15.0",
+    "langchain": "^1.6.8",
+    "mongoose": "^9.13.4",
     "morgan": "^1.10.0",
     "multer": "^2.0.1",
     "nanoid": "^5.1.5",
@@ -44,12 +49,16 @@
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "sharp": "^0.34.2",
-    "winston": "^3.17.0"
+    "winston": "^3.17.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "mongodb-memory-server": "^11.3.0",
     "nodemon": "^3.1.10",
     "supertest": "^7.3.0",
     "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "mongodb": "~7.9.1"
   }
 }

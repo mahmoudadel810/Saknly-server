@@ -4,6 +4,7 @@
 export const EXCHANGES = Object.freeze({
     events: 'saknly.events', // topic: domain events (user.*, property.*, inquiry.*)
     media: 'saknly.media',   // direct: Cloudinary jobs
+    ai: 'saknly.ai',         // direct: AI jobs on listings (embedding for search, review)
     dlx: 'saknly.dlx',       // direct: dead letters, routed by queue name
 });
 
@@ -11,7 +12,7 @@ export const QUEUES = Object.freeze({
     email: {
         name: 'email.notifications',
         exchange: EXCHANGES.events,
-        bindings: ['user.*', 'property.approved', 'property.denied', 'inquiry.created'],
+        bindings: ['user.*', 'property.approved', 'property.denied', 'inquiry.created', 'savedSearch.match'],
     },
     audit: {
         name: 'audit.log',
@@ -22,6 +23,11 @@ export const QUEUES = Object.freeze({
         name: 'media.cleanup',
         exchange: EXCHANGES.media,
         bindings: ['media.delete'],
+    },
+    ai: {
+        name: 'ai.listings',
+        exchange: EXCHANGES.ai,
+        bindings: ['listing.index', 'listing.review'],
     },
 });
 
@@ -73,6 +79,7 @@ export const assertTopology = async (channel) =>
 {
     await channel.assertExchange(EXCHANGES.events, 'topic', { durable: true });
     await channel.assertExchange(EXCHANGES.media, 'direct', { durable: true });
+    await channel.assertExchange(EXCHANGES.ai, 'direct', { durable: true });
     await channel.assertExchange(EXCHANGES.dlx, 'direct', { durable: true });
     for (const queue of Object.values(QUEUES)) await assertWorkQueue(channel, queue);
 };

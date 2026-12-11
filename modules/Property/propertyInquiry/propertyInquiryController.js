@@ -1,81 +1,30 @@
 import propertyInquiryModel from "../../../Model/PropertyInquiryModel.js";
 import propertyModel from "../../../Model/PropertyModel.js";
-import userModel from "../../../Model/UserModel.js";
 import { asyncHandler, AppError } from "../../../middelWares/errorMiddleware.js";
 import
 {
   applyPagination,
   createPaginatedResponse,
 } from "../../../utils/pagination.js";
-import { dispatchEmail } from "../../../services/notify.js";
-import logger from "../../../utils/logger.js";
+import { createInquiry, InquiryError } from "../../../services/inquiries.js";
 
 const escapeRegex = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 
 export const createPropertyInquiry = asyncHandler(async (req, res, next) => {
   const { property, name, email, phone, message } = req.body;
-  const propertyId = property;
 
-  if (!propertyId || !name || !email || !phone || !message) {
+  if (!property || !name || !email || !phone || !message) {
     return next(new AppError("All fields are required", 400));
   }
 
-  // Validate that property exists
-  const propertyDoc = await propertyModel.findById(propertyId);
-  if (!propertyDoc) {
-    return next(new AppError("Property not found", 404));
+  let inquiry;
+  try {
+    inquiry = await createInquiry({ propertyId: property, name, email, phone, message });
+  } catch (error) {
+    if (error instanceof InquiryError) return next(new AppError(error.message, error.status));
+    throw error;
   }
-
-  // Check if property is active and approved
-  if (!propertyDoc.isActive || !propertyDoc.isApproved) {
-    return next(new AppError("Property is not available for inquiries", 400));
-  }
-
-  // Create inquiry
-  const inquiry = await propertyInquiryModel.create({
-    property: propertyId,
-    name,
-    email,
-    phone,
-    message,
-    agent: propertyDoc.agent || propertyDoc.owner, // Assign to agent if exists, otherwise to owner
-  });
-
-  // Populate property and agent details
-  await inquiry.populate([
-    { path: "property", select: "title price location images" },
-    { path: "agent", select: "userName" },
-  ]);
-
-  // Notify property agent/owner about the inquiry (best effort)
-  if (inquiry.agent)
-  {
-    try
-    {
-      const agent = await userModel.findById(inquiry.agent).select('email');
-      await dispatchEmail('inquiry.created', {
-        inquiryId: String(inquiry._id),
-        propertyId: String(propertyId),
-        propertyTitle: inquiry.property?.title,
-        agentEmail: agent?.email,
-        name,
-        email,
-        phone,
-        message,
-      });
-    } catch (error)
-    {
-      logger.warn(`Inquiry notification email failed: ${error.message}`);
-      // Continue execution as the inquiry was created successfully
-    }
-  }
-
-  // 2. Find the property and push the new inquiry's ID to it
-  await propertyModel.findByIdAndUpdate(
-    propertyId,
-    { $push: { inquiries: inquiry._id } }
-  );
 
   res.status(201).json({
     success: true,
@@ -83,7 +32,6 @@ export const createPropertyInquiry = asyncHandler(async (req, res, next) => {
     data: inquiry,
   });
 });
-
 
 export const getPropertyInquiries = asyncHandler(async (req, res, next) =>
 {

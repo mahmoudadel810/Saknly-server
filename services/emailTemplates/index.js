@@ -1,6 +1,7 @@
 import { confirmationEmail, passwordChangedEmail } from './authEmails.js';
 import { propertyApprovedEmail, propertyDeniedEmail } from './propertyEmails.js';
 import { inquiryReceivedEmail } from './inquiryEmails.js';
+import { savedSearchMatchEmail } from './savedSearchEmails.js';
 
 // Event type -> email. The same builders run inline in the API and in the queue worker.
 const builders = {
@@ -10,6 +11,7 @@ const builders = {
     'property.approved': (d) => ({ to: d.contactEmail, ...propertyApprovedEmail({ name: d.ownerName, title: d.title }) }),
     'property.denied': (d) => ({ to: d.contactEmail, ...propertyDeniedEmail({ name: d.ownerName, title: d.title, reason: d.reason }) }),
     'inquiry.created': (d) => ({ to: d.agentEmail, ...inquiryReceivedEmail(d) }),
+    'savedSearch.match': (d) => ({ to: d.email, ...savedSearchMatchEmail(d) }),
 };
 
 // Returns sendEmail options, or null when the event sends no email (unknown type, no recipient)

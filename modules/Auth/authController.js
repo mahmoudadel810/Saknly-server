@@ -146,7 +146,7 @@ export const confirmEmail = asyncHandler(async (req, res, next) => {
                 status: 'active'
             }
         },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
 
@@ -433,7 +433,7 @@ export const logOut = asyncHandler(async (req, res, next) => {
                 lastLogoutAt: new Date()
             }
         },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!user) {

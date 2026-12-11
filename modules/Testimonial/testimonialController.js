@@ -78,7 +78,7 @@ export const updateTestimonialStatus = asyncHandler(async (req, res, next) => {
   const testimonial = await Testimonial.findByIdAndUpdate(
     id,
     { status },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!testimonial) return next(new AppError("الرأي غير موجود", 404));
   res.status(200).json({ success: true, data: testimonial });

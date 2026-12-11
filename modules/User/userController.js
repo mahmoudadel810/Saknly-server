@@ -2,7 +2,9 @@ import User from "../../Model/UserModel.js";
 import { asyncHandler, AppError } from "../../middelWares/errorMiddleware.js";
 import Property from '../../Model/PropertyModel.js';
 import Comment from '../../Model/CommentModel.js';
+import SavedSearch from '../../Model/SavedSearchModel.js';
 import { PUBLIC_PROPERTY_FILTER } from '../Property/propertyController.js';
+import { dropFromListingIndex } from '../../services/ai/pipeline.js';
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -91,7 +93,7 @@ export const updateUser = asyncHandler(async (req, res, next) => {
     const updatedUser = await User.findByIdAndUpdate(
         id,
         { userName, email, phone, address, role, status },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
     ).select('-password');
 
     if (!updatedUser) {
@@ -128,10 +130,13 @@ export const deleteUser = asyncHandler(async (req, res, next) => {
 
     // Clean up what pointed at the user. Their listings are unlisted, not deleted (media stays in
     // Cloudinary so an admin can still review or reassign them); inquiries they sent are kept.
+    const ownListings = await Property.find({ owner: deletedUser._id }).distinct('_id');
     await Promise.all([
         Property.updateMany({ owner: deletedUser._id }, { $set: { isActive: false, status: 'inactive' } }),
+        dropFromListingIndex(ownListings),
         Property.updateMany({ favorites: deletedUser._id }, { $pull: { favorites: deletedUser._id } }),
         Comment.deleteMany({ user: deletedUser._id }),
+        SavedSearch.deleteMany({ user: deletedUser._id }),
     ]);
 
     res.status(200).json({
