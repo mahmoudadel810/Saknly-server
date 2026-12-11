@@ -19,12 +19,13 @@ The REST API behind [Saknly](https://saknly-ruddy.vercel.app), an Arabic-first p
 - **Search**: filter by category, governorate, city, type, price and area ranges, rooms and amenities, with sorting and pagination. Filter keys are whitelisted and search text is escaped.
 - **People and content**: wishlists, property inquiries, comments, testimonials with moderation, and a contact-us inbox.
 - **Admin**: an analytics overview, a moderation queue, and user, agency, inquiry and testimonial management. Admins cannot delete themselves, and the last admin cannot be deleted or demoted.
-- **Chatbot**: answers questions about real listings, prices and how to use the site, using Google Gemini.
+- **AI assistant**: a tool-calling agent (LangChain, LangGraph) that searches real listings by meaning, answers price and how-to questions from the data, helps owners draft a listing, and contacts owners or saves search alerts only after the user approves. See [AI features](#ai-features).
+- **AI automations**: listings waiting for review get an AI pre-moderation note for the admin, and newly published listings are matched against users' saved searches and emailed to them.
 - **Safety**: role and ownership checks on every write, Joi validation, Helmet, a CORS allow-list, and errors that never leak internals.
 
 ## Tech stack
 
-Node.js 22 · Express 5 · MongoDB with Mongoose 9 · RabbitMQ (amqplib) · JWT · Joi · Multer, sharp and Cloudinary · Nodemailer · Google OAuth (Passport) · Google Gemini · Docker Compose · Vitest, Supertest and mongodb-memory-server.
+Node.js 22 · Express 5 · MongoDB with Mongoose 9 · RabbitMQ (amqplib) · JWT · Joi · Multer, sharp and Cloudinary · Nodemailer · Google OAuth (Passport) · Google Gemini, LangChain and LangGraph · Docker Compose · Vitest, Supertest and mongodb-memory-server.
 
 ## API overview
 
@@ -43,6 +44,8 @@ All routes are under `/api/saknly/v1`. Authenticated requests send `Authorizatio
 | Testimonials | `POST /testimonial`, `GET /testimonial` (approved) · admin: `GET /testimonial/all`, `PUT /testimonial/:id/status`, `DELETE /testimonial/:id` |
 | Contact | `POST /contact/contact-us` · admin: list, update status, delete |
 | Chatbot | `POST /chat` with `{ "question": "..." }` |
+| AI assistant | `POST /agent/chat`, `/agent/chat/stream` (SSE) with `{ threadId, message }` · `POST /agent/chat/resume`, `/agent/chat/resume/stream` with `{ threadId, decisions }` · `GET /agent/threads/:threadId` |
+| Saved searches | `GET/POST /saved-searches` · `PATCH/DELETE /saved-searches/:id` (signed in) |
 
 ## Getting started
 
@@ -68,6 +71,7 @@ npm run dev               # http://localhost:5000
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CALLBACK_URL` | for Google sign-in | Google OAuth |
 | `GOOGLE_MOBILE_CLIENT_IDS` | optional | More Google client IDs (comma separated) whose ID tokens `POST /auth/google/mobile` accepts, besides `GOOGLE_CLIENT_ID`. The mobile endpoint needs only `GOOGLE_CLIENT_ID`, not the secret |
 | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL` | for the chatbot | Gemini (model defaults to `gemini-3.5-flash`; the agent falls back to `gemini-3.5-flash-lite`, or `none`) |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT` | no | Send agent traces to LangSmith |
 | `SEED_ADMIN_PASSWORD`, `SEED_DEMO_PASSWORD` | | Passwords for the seed script; it generates random ones if they are not set |
 | `RABBITMQ_URL` | for the queue | RabbitMQ connection. Without it, emails and Cloudinary deletes run inline as before |
 | `QUEUE_PUBLISH_TIMEOUT_MS`, `QUEUE_RETRY_DELAYS_MS` | | Publish confirm timeout (default 3000) and retry delays (default `10000,30000,60000`) |
@@ -85,6 +89,44 @@ Features whose variables are missing switch off cleanly; for example, Google sig
 | `npm run seed -- --reset` | Replace the data with demo content |
 | `npm run worker` | Start the queue worker (needs `RABBITMQ_URL`) |
 | `node scripts/queue-smoke.js` | End-to-end queue check against the compose stack |
+| `npm run eval` | Agent evals on the real model (needs `GEMINI_API_KEY`; in-memory database) |
+| `node scripts/index-listings.js` | Build the semantic search index for published listings |
+
+## AI features
+
+```
+ user ──SSE──▶ /agent/chat/stream ──▶ LangGraph agent (createAgent) ──▶ tools ──▶ MongoDB
+                                        │ middleware: PII block, call limits, retry,
+                                        │ model fallback, summarisation, human approval
+                                        ▼
+                                  Gemini (flash → flash-lite)
+
+ listing submitted ──▶ ai.listings queue ──▶ listing.review: rules + LLM ──▶ aiReview (admin only)
+ listing published ──▶ ai.listings queue ──▶ listing.index: embed ──▶ saved-search alerts ──▶ email
+```
+
+**Agent** (`modules/agent`): a LangChain v1 `createAgent` graph with a MongoDB checkpointer, so each thread remembers earlier turns for 7 days. Its tools read the real database:
+
+| Tool | What it does |
+|---|---|
+| `search_listings` | Hybrid search: structured filters, then ranking by meaning (embeddings) |
+| `get_listing`, `my_listings` | One listing's details; the signed-in user's own listings and their review status |
+| `market_prices` | Min, median and max of comparable published listings |
+| `search_help` | RAG over Saknly's help content (publishing, review, safety) |
+| `update_listing_draft`, `show_listing_draft` | Builds a listing with the owner, step by step and validated; the owner publishes from the form |
+| `send_inquiry`, `save_search` | Act for the user. **Each pauses the turn for approval** (`humanInTheLoopMiddleware`): the stream sends an `approval` event, and the client resumes with approve or reject |
+
+Middleware bounds every turn: card numbers are blocked, model and tool calls are capped, failed model calls are retried and then fall back to a lighter model, and the user only ever sees a short localized error, never the provider's message.
+
+**Semantic search** (`services/ai/listingIndex.js`): each published listing is embedded with `gemini-embedding-001` (768 dimensions) into `listingembeddings`, with its filter fields copied beside the vector. With `VECTOR_SEARCH=atlas` it queries Atlas Vector Search (`$vectorSearch` on the `listing_vectors` index); otherwise it ranks by cosine similarity in process, which suits development and a catalogue of up to 5,000 listings. The index follows a listing's whole life (publish, edit, unpublish, delete), and an empty vector is never stored.
+
+**Automations** (`services/ai`, queue `ai.listings`; inline when RabbitMQ is off):
+- *Pre-moderation*: a listing entering review gets rule checks (price far from comparable listings, contact details in the text, no photos, a duplicate, missing student details) and a Gemini structured-output check for scam signals and text that contradicts the fields. The verdict (`ok`, `check` or `reject_suggested`) is shown to admins on the pending list. It is advice: admins still decide.
+- *Saved-search alerts*: when a listing is published, saved searches whose filters it meets, and whose description it matches by meaning, get one email. A search remembers which listings it was told about, so a retried job never sends twice.
+
+**Tracing**: every turn logs one line with its latency, the tools called, model calls, tokens and outcome. Set `LANGSMITH_TRACING=true` and `LANGSMITH_API_KEY` to send full traces to LangSmith. Runs are tagged `saknly-agent` and carry no personal data.
+
+**Evals** (`evals/agent-evals.js`, `npm run eval`): 14 Arabic and English cases run the real agent on the real model, against an in-memory database seeded with the 60 demo listings. They score the right tool, the right arguments, approval before any action, grounding (no price in the reply that the tools did not return) and reply language. Cases that hit the provider's quota are reported as skipped, not failed (the Gemini free tier allows about 20 requests a day per model). The latest run is in [evals/results/latest.md](evals/results/latest.md).
 
 ## Message queue (RabbitMQ)
 

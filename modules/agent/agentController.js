@@ -17,10 +17,15 @@ const contextOf = (req) => ({
 
 // recursionLimit counts graph steps, and every middleware hook is a step: it is only a backstop,
 // set high enough that the model/tool call limits in agent.js stop a turn first.
+// runName, tags and metadata label the run in a tracer (LangSmith, when LANGSMITH_TRACING=true):
+// nothing personal goes there, only what helps to group and filter turns.
 const runConfig = (req) => ({
     configurable: { thread_id: threadKey(req), signedIn: Boolean(req.user?._id) },
     context: contextOf(req),
     recursionLimit: 100,
+    runName: 'saknly-agent-turn',
+    tags: ['saknly-agent', req.body?.decisions ? 'resume' : 'message'],
+    metadata: { language: contextOf(req).language, signedIn: Boolean(req.user?._id) },
 });
 
 const userMessage = (req) => ({ messages: [{ role: 'user', content: req.body.message }] });
@@ -76,10 +81,9 @@ const pendingApprovalOf = (snapshot) =>
  * and the approval it waits for. `from` is the index of the turn's first message (a resumed turn
  * continues after the messages it had before; a new turn starts after the user's message).
  */
-const turnResult = (req, snapshot, from) =>
+const turnMessages = (snapshot, from) =>
 {
-    const state = snapshot?.values ?? {};
-    const messages = state.messages ?? [];
+    const messages = snapshot?.values?.messages ?? [];
     let start = from;
     if (start === undefined)
     {
@@ -87,7 +91,34 @@ const turnResult = (req, snapshot, from) =>
         while (start >= 0 && typeOf(messages[start]) !== 'human') start -= 1;
         start += 1;
     }
-    const turn = messages.slice(start);
+    return messages.slice(start);
+};
+
+/**
+ * One structured log line per turn: how long it took, which tools ran, the tokens used and how it
+ * ended. The cheap, always-on trace; LangSmith (LANGSMITH_TRACING) has every step when enabled.
+ */
+const logTurn = (req, snapshot, from, startedAt, outcome) =>
+{
+    const turn = turnMessages(snapshot, from);
+    const tools = turn.flatMap((m) => (typeOf(m) === 'ai' ? (m.tool_calls ?? []).map((c) => c.name) : []));
+    const tokens = turn.reduce((sum, m) => sum + (m.usage_metadata?.total_tokens ?? 0), 0);
+    logger.info(`agent turn ${JSON.stringify({
+        ms: Date.now() - startedAt,
+        outcome,
+        kind: req.body?.decisions ? 'resume' : 'message',
+        tools,
+        modelCalls: turn.filter((m) => typeOf(m) === 'ai').length,
+        tokens,
+        language: contextOf(req).language,
+        signedIn: Boolean(req.user?._id),
+    })}`);
+};
+
+const turnResult = (req, snapshot, from) =>
+{
+    const state = snapshot?.values ?? {};
+    const turn = turnMessages(snapshot, from);
     const attachments = turn.filter((m) => typeOf(m) === 'tool' && m.artifact).map((m) => m.artifact);
     const lastText = [...turn].reverse().map((m) => (typeOf(m) === 'ai' ? textOf(m).trim() : '')).find(Boolean) ?? '';
     const reply = STOPPED_BY_LIMIT.test(lastText) ? limitReply[contextOf(req).language] : lastText;
@@ -127,6 +158,7 @@ export const chat = asyncHandler(async (req, res, next) =>
 {
     let snapshot;
     let from;
+    const startedAt = Date.now();
     try
     {
         const agent = await getAgent();
@@ -142,7 +174,9 @@ export const chat = asyncHandler(async (req, res, next) =>
     {
         return unavailable(error, req, next);
     }
-    res.status(200).json(turnResult(req, snapshot, from));
+    const result = turnResult(req, snapshot, from);
+    logTurn(req, snapshot, from, startedAt, result.pendingApproval ? 'approval' : 'reply');
+    res.status(200).json(result);
 });
 
 const HEARTBEAT_MS = 15_000;
@@ -205,6 +239,7 @@ export const chatStream = asyncHandler(async (req, res, next) =>
 
     const config = runConfig(req);
     const sentArtifacts = new Set();
+    const startedAt = Date.now();
     try
     {
         const stream = await agent.stream(inputOf(req), { ...config, streamMode: ['messages', 'updates'], signal: abort.signal });
@@ -232,9 +267,11 @@ export const chatStream = asyncHandler(async (req, res, next) =>
                 }
             }
         }
-        const result = turnResult(req, await agent.getState(config), from);
+        const snapshot = await agent.getState(config);
+        const result = turnResult(req, snapshot, from);
         if (result.pendingApproval) send('approval', result.pendingApproval);
         send('done', result);
+        logTurn(req, snapshot, from, startedAt, result.pendingApproval ? 'approval' : 'reply');
     }
     catch (error)
     {

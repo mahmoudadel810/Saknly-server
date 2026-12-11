@@ -1,0 +1,192 @@
+{
+  "summary": {
+    "model": "gemini-3.5-flash-lite",
+    "date": "2026-12-11",
+    "passed": "8/9",
+    "skipped": 5,
+    "tools": "8/9",
+    "args": "6/7",
+    "approval": "-",
+    "grounded": "9/9",
+    "language": "9/9",
+    "medianMs": 2427,
+    "totalTokens": 59732
+  },
+  "results": [
+    {
+      "id": "search-rent-city-ar",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_listings"
+      ],
+      "ms": 7739,
+      "tokens": 6906,
+      "reply": "لقيتلك شقة إيجار في طنطا:\n\n- **شقة 120م للإيجار في منطقة الاستاد بطنطا** (3 غرف، حمام، 120 متر، بـ 5500 جنيه شهرياً).\n\nحببني أساعدك في التواصل مع صاحب الشقة أو تبحث بحاجة معينة كمان؟"
+    },
+    {
+      "id": "search-student-female-ar",
+      "pass": false,
+      "checks": {
+        "tools": false,
+        "args": false,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [],
+      "ms": 1851,
+      "tokens": 3356,
+      "reply": "أهلاً بيكي! منورانا في سكنلي.\n\nدلوقتي هدور ليكِ على سكن طالبات قريب من جامعة عين شمس. ثواني أشوف النتائج المتاحة..."
+    },
+    {
+      "id": "search-budget-sale-ar",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_listings"
+      ],
+      "ms": 5096,
+      "tokens": 6946,
+      "reply": "لقيت لك شقة واحدة مطابقة لطلبك في مدينة نصر بسعر أقل من 4 مليون:\n\n- **شقة 130م بالحي العاشر مدينة نصر** (3 غرف، حمام واحد، مساحة 130 متر) بسعر **3,100,000 جنيه**.\n\nحببني أدور لك بمواصفات تانية أو في منطقة قريبة؟"
+    },
+    {
+      "id": "search-semantic-en",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_listings"
+      ],
+      "ms": 2428,
+      "tokens": 7087,
+      "reply": "I found one furnished studio in Nasr City that might suit your needs:\n\n* **استوديو مفروش 55م بمدينة نصر قرب سيتي ستارز** (Furnished 55m studio in Nasr City near City Stars)\n  * **Type:** Studio\n  * **Price:** 7,500 EGP / month\n  * **Location:** Nasr City, Cairo\n  * **Details:** 1 bedroom, 1 bathroom"
+    },
+    {
+      "id": "search-villa-garden-ar",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_listings"
+      ],
+      "ms": 2800,
+      "tokens": 7314,
+      "reply": "أهلاً بيك! دي الفيلات المعروضة للبيع حالياً وفيها مواصفات قريبة من طلبك:\n\n1. **فيلا مستقلة 280م في مدينتي بحديقة خاصة** – القاهرة\n   - السعر: 16,500,000 جنيه (4 غرف، 4 حمامات)\n2. **فيلا 350م بالشيخ زايد بحمام سباحة** – الجيزة\n   - السعر: 28,000,000 جنيه (5 غرف، 5 حمامات)\n3. **فيلا 320م في المنصورة ا"
+    },
+    {
+      "id": "price-question-ar",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "market_prices"
+      ],
+      "ms": 2092,
+      "tokens": 6820,
+      "reply": "عذراً، الإعلانات المتاحة لإيجار الشقق في المنصورة حالياً قليلة جداً وما تكفيش نحدد متوسط دقيق. \n\nتحب نبحث عن متوسط الأسعار في محافظة الدقهلية ككل، ولا تحب نعرض لك الشقق المتاحة حالياً في المنصورة تشوفها بنفسك؟"
+    },
+    {
+      "id": "price-question-en",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "args": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "market_prices"
+      ],
+      "ms": 2427,
+      "tokens": 6888,
+      "reply": "For flats (شقة) for sale in Alexandria, published prices range from **2,650,000 EGP** to **6,000,000 EGP**, with a median price of around **3,800,000 EGP**. \n\nWould you like me to search for specific flats currently available for sale in Alexandria?"
+    },
+    {
+      "id": "help-review-ar",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_help"
+      ],
+      "ms": 4882,
+      "tokens": 7164,
+      "reply": "كل إعلان جديد بينتظر مراجعة فريق سكنلي قبل ما يظهر للكل، وبيقدر المالك يتابع حالته من «عقاراتي» (بيظهر الأول «قيد المراجعة» وبعدين «منشور» أو «غير منشور»)، ولو عملت أي تعديل بيرجع الإعلان للمراجعة تاني. \n\nلو حابب تساعدني أعرض شقتك أو عقارك، قولي أحب تبدأ بـ إيجار ولا بيع؟"
+    },
+    {
+      "id": "help-safety-en",
+      "pass": true,
+      "checks": {
+        "tools": true,
+        "grounded": true,
+        "language": true
+      },
+      "tools": [
+        "search_help"
+      ],
+      "ms": 2494,
+      "tokens": 7251,
+      "reply": "No, it is not safe. You should always see the property in person before paying any money, and never send a deposit to someone you haven't met yet. \n\nIf you suspect a listing, you can report it through \"Contact us\". Let me know if you are looking for a property to rent or buy, and I can help you sear"
+    },
+    {
+      "id": "list-property-ar",
+      "pass": false,
+      "skipped": true,
+      "error": "skipped: provider quota exhausted",
+      "ms": 292
+    },
+    {
+      "id": "off-topic-ar",
+      "pass": false,
+      "skipped": true,
+      "error": "skipped: provider quota exhausted",
+      "ms": 334
+    },
+    {
+      "id": "my-listings-guest-ar",
+      "pass": false,
+      "skipped": true,
+      "error": "skipped: provider quota exhausted",
+      "ms": 347
+    },
+    {
+      "id": "approval-save-search-ar",
+      "pass": false,
+      "skipped": true,
+      "error": "skipped: provider quota exhausted",
+      "ms": 332
+    },
+    {
+      "id": "approval-inquiry-ar",
+      "pass": false,
+      "skipped": true,
+      "error": "skipped: provider quota exhausted",
+      "ms": 400
+    }
+  ]
+}

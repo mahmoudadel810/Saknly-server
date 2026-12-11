@@ -13,3 +13,6 @@ logs/
 # Notes, plans, audits and design docs stay local; only the README is published
 *.md
 !README.md
+
+# Agent eval report (npm run eval), kept as the latest baseline
+!evals/results/latest.md

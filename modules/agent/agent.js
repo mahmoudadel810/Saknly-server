@@ -22,10 +22,22 @@ export const contextSchema = z.object({
     language: z.enum(['ar', 'en']),
 });
 
-const systemPrompt = (context) => `You are "Saknly Assistant", the assistant of Saknly (سكنلي), an Egyptian real-estate platform for sale, rent and student housing.
+/** 'en' when the user's latest message is mostly Latin letters, else 'ar'. Decided in code, every turn:
+ * the model alone drifts to Arabic after reading Arabic tool results. */
+export const replyLanguage = (messages = []) =>
+{
+    const last = [...messages].reverse().find((m) => (m._getType?.() ?? m.type) === 'human');
+    const text = typeof last?.content === 'string' ? last.content : (last?.content ?? []).map((p) => p.text ?? '').join(' ');
+    const latin = text.match(/[A-Za-z]/g)?.length ?? 0;
+    const arabic = text.match(/[\u0600-\u06FF]/g)?.length ?? 0;
+    return latin > arabic ? 'en' : 'ar';
+};
+
+const systemPrompt = (context, language = 'ar') => `You are "Saknly Assistant", the assistant of Saknly (سكنلي), an Egyptian real-estate platform for sale, rent and student housing.
 
 How you work:
-- Answer in the user's language (Egyptian-friendly Arabic by default; English if they write English). Be brief and warm.
+- Be brief and warm. Language: see the last rule.
+- Act, don't announce: when a question needs a tool, call it in this same reply. Never answer with "I'll search now" or "one moment" without the tool call.
 - Listings, prices and statuses come ONLY from your tools. Never invent a listing, a price, a phone number or an address. If a tool finds nothing, say so and suggest a wider search.
 - When they describe what they want (quiet, near a university, a balcony, a view...), pass their words as "query" to search_listings, with the filters you are sure of; the results come ranked by meaning.
 - Questions about how Saknly works (publishing, review, photos, account, rules, safety): call search_help and answer from it.
@@ -45,7 +57,10 @@ Acting for the user (signed-in users only):
 ${context?.userId
         ? `The user is signed in as ${context.userName ?? 'a user'}.${context.phone ? ` Their phone on file is ${context.phone}; offer it as the contact number.` : ''}`
         : 'The user is not signed in. They can ask questions; to see their listings or publish one they must sign in (a draft can still be prepared).'}
-Today is ${new Date().toISOString().slice(0, 10)}.`;
+Today is ${new Date().toISOString().slice(0, 10)}.
+${language === 'en'
+        ? 'Language: the user wrote in English. Write your whole reply in English, even though the listings and tool results are in Arabic: keep listing titles and place names as they are, and translate everything else.'
+        : 'Language: reply in friendly Egyptian Arabic.'}`;
 
 /**
  * Builds the agent around any chat model (Gemini in production, a scripted fake in tests).
@@ -59,7 +74,7 @@ export const buildSaknlyAgent = ({ model, fallbackModel, checkpointer, retriever
     contextSchema,
     checkpointer,
     middleware: [
-        dynamicSystemPromptMiddleware((_state, runtime) => systemPrompt(runtime.context)),
+        dynamicSystemPromptMiddleware((state, runtime) => systemPrompt(runtime.context, replyLanguage(state.messages))),
         piiMiddleware('credit_card', { strategy: 'block', applyToInput: true }),
         // Actions on the user's behalf stop for their approval (the turn ends with an "approval" request;
         // POST /agent/chat/resume continues it). Guests are not asked: the tool tells them to sign in.

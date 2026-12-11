@@ -11,7 +11,8 @@
     "worker:dev": "nodemon worker.js",
     "test": "vitest run",
     "seed": "node utils/seed.js",
-    "test:smoke": "node scripts/smoke-test.js"
+    "test:smoke": "node scripts/smoke-test.js",
+    "eval": "node evals/agent-evals.js"
   },
   "keywords": [
     "real-estate",
